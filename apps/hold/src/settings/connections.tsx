@@ -255,11 +255,7 @@ export function ConnectionsSection({
   // the page just shown takes the keyboard (at the type's step from the start: 1 to 4 choose a card)
   useLayoutEffect(() => {
     if (page.at === "type") cardsRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-    else if (page.at !== "list" && !pageRef.current?.contains(document.activeElement)) {
-      // (created while « Nom » was typed: it is the title now)
-      const name = carried.current && pageRef.current?.querySelector<HTMLElement>(".hold-conn-title");
-      (name || pageRef.current)?.focus();
-    }
+    else if (page.at !== "list" && !pageRef.current?.contains(document.activeElement)) pageRef.current?.focus();
   }, [page]);
 
   // so does the list, on the row left: read from the snapshot as it is now, the connection may have changed folder or name.
@@ -499,7 +495,7 @@ export function ConnectionsSection({
   };
 
   const onRootKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    // (a key a control already took, such as Échap closing « Groupe »'s list, is not the page's: review-qa M4)
+    // (a key a control already took, such as Échap closing « Dossier »'s list, is not the page's: review-qa M4)
     if (ask || deleting || adding || e.defaultPrevented) return;
     if (e.key === "Escape") {
       // (on a list, it is the window's)
@@ -652,6 +648,7 @@ export function ConnectionsSection({
                     }
                     isNew={isNew}
                     groups={connections.groups}
+                    savedGroup={typeof saved0?.group === "string" ? saved0.group : null}
                     password={password}
                     kept={kept}
                     forgetServer={forgetServer}

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { intents } from "../lib/ipc";
 import type { FormField } from "../lib/snapshot";
+import { cleanPath, shownPath } from "../lib/folders";
+import { Combo } from "./combo";
 import { Check, Segmented, Select, type Choice } from "./controls";
-import { FormRow, HostKeyRow, isHostKey, KEPT_DOTS, Mono, SignInRows } from "./formParts";
+import { FormCard, FormRow, HostKeyRow, isHostKey, KEPT_DOTS, Mono, SignInRows } from "./formParts";
 import {
   type Draft,
   smbServer,
@@ -40,10 +42,68 @@ const FTP_IMPLICIT_HINT = "Le FTPS implicite utilise en général le port 990.";
 /** Under « Chiffrement » without any, in coral, in the 990 hint's place (spec l.161; design-ux, 5097d8e6, b). */
 const FTP_CLEAR_WARNING = "Sans chiffrement, le mot de passe et les fichiers passent en clair sur le réseau.";
 
+/** Under « Dossier » (spec « Dossier »). */
+const FOLDER_HINT = "Un dossier qui n’existe pas est créé. « / » fait un sous-dossier : Travail/Documents/Production.";
+
 /**
- * The form of a connection: its name (« Nouvelle connexion » in grey for a new one), « Dupliquer » and « Supprimer… »,
- * the address and its hint, the fields of its kind, « Groupe ». SMB only in this PR (decision 69); another kind shows its
- * address line and « Groupe ».
+ * « Dossier »: free text, the known folders suggested as « Travail / Prod ». The draft holds the path as it is sent; the
+ * field keeps what is typed until it is left.
+ * @param props - `value`, the draft's folder; `saved`, the connection's as saved; `folders`, Rust's paths; `locked`;
+ * `refusal`, Rust's under `group`; `onSet`.
+ * @returns The line of the form.
+ */
+function FolderRow({
+  value,
+  saved,
+  folders,
+  locked,
+  refusal,
+  onSet,
+}: {
+  value: string | null;
+  saved: string | null;
+  folders: readonly string[];
+  locked: boolean;
+  refusal: string | undefined;
+  onSet: (group: string | null) => void;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  // (the draft moved since: what was typed is no longer its folder)
+  const live = typed !== null && cleanPath(typed) === value ? typed : null;
+  const query = live === null ? null : cleanPath(live);
+  // every folder while nothing is typed, or the text is the saved folder's; else those it is part of
+  const all = query === null || query === saved;
+  const options = folders
+    .filter((path) => all || path.toLowerCase().includes(query.toLowerCase()))
+    .map((path) => ({ value: path, text: shownPath(path) }));
+  return (
+    <FormRow label="Dossier" hint={refusal ?? FOLDER_HINT} refused={Boolean(refusal)}>
+      <Combo
+        label="Dossier"
+        text={live ?? shownPath(value ?? "")}
+        options={options}
+        selected={value}
+        disabled={locked}
+        refused={Boolean(refusal)}
+        onText={(text) => {
+          setTyped(text);
+          const next = cleanPath(text);
+          if (next !== value) onSet(next);
+        }}
+        onPick={(path) => {
+          setTyped(null);
+          if (path !== value) onSet(path);
+        }}
+        onLeave={() => setTyped(null)}
+      />
+    </FormRow>
+  );
+}
+
+/**
+ * The page of a connection: its name as the title (« Nouvelle connexion » in grey without one), « Dupliquer » and
+ * « Supprimer… », then two cards: « Serveur » (Nom, the address and what goes with it for its kind, Dossier) and
+ * « Identification ».
  * @param props - The form, its state and what it sends.
  * @returns The fields.
  */
@@ -52,6 +112,7 @@ export function ConnectionForm({
   via,
   isNew,
   groups,
+  savedGroup,
   password,
   keeps,
   sftpSaved,
@@ -74,6 +135,8 @@ export function ConnectionForm({
   via: ReactNode;
   isNew: boolean;
   groups: readonly string[];
+  /** The folder of the connection as saved; `null` without one, or for a new connection. */
+  savedGroup: string | null;
   password: string;
   /** Windows keeps a password for this « Un autre compte » (m-l): « Mot de passe » shows dots while none is typed. */
   keeps: boolean;
@@ -97,20 +160,31 @@ export function ConnectionForm({
   onRemove: () => void;
 }) {
   const text = (k: string) => (typeof draft[k] === "string" ? (draft[k] as string) : "");
-  const groupChoices: Choice<string>[] = [{ value: "", text: "Aucun" }, ...groups.map((g) => ({ value: g, text: g }))];
   const letters: Choice<string>[] = [{ value: "", text: "Aucune" }, ..."DEFGHIJKLMNOPQRSTUVWXYZ".split("").map((l) => ({ value: l, text: `${l}:` }))];
   const other = draft.account === "other";
   const name = text("name");
+  const nameRow = (
+    <FormRow label="Nom" hint={refusal("name") ?? (isNew ? "Proposé d’après l’adresse ; modifiable." : undefined)} refused={Boolean(refusal("name"))}>
+      <input className="hold-set-input hold-conn-input" aria-label="Nom" value={name} disabled={locked} onChange={(e) => onName(e.target.value)} />
+    </FormRow>
+  );
+  const folderRow = (
+    <FolderRow
+      value={text("group") || null}
+      saved={savedGroup}
+      folders={groups}
+      locked={locked}
+      refusal={refusal("group")}
+      onSet={(group) => onSet({ group })}
+    />
+  );
+  const shared = { nameRow, folderRow, isNew, password, locked, refusal, onSet, onPassword };
   return (
     <>
       <div className="hold-conn-head">
-        {isNew ? (
-          <span className="hold-conn-title" data-new>
-            {NEW_NAME}
-          </span>
-        ) : (
-          <input className="hold-conn-title" aria-label="Nom" value={name} disabled={locked} onChange={(e) => onName(e.target.value)} />
-        )}
+        <h1 className="hold-conn-title" data-new={!name || undefined}>
+          {name || NEW_NAME}
+        </h1>
         {!isNew && (
           <>
             <button type="button" className="hold-conn-button" disabled={locked} onClick={onDuplicate}>
@@ -122,10 +196,10 @@ export function ConnectionForm({
           </>
         )}
       </div>
-      {!isNew && refusal("name") && <span className="hold-conn-refusal">{refusal("name")}</span>}
-      <div className="hold-conn-grid">
-        {draft.kind === "smb" ? (
-          <>
+      {draft.kind === "smb" ? (
+        <>
+          <FormCard title="Serveur">
+            {nameRow}
             <FormRow label="Adresse" hint={refusal("share") ?? SMB_HINT} refused={Boolean(refusal("share"))}>
               <input
                 className="hold-set-input hold-conn-input"
@@ -136,6 +210,19 @@ export function ConnectionForm({
                 onChange={(e) => onSet({ share: e.target.value })}
               />
             </FormRow>
+            <FormRow label="Lettre de lecteur">
+              <Select
+                label="Lettre de lecteur"
+                choices={letters}
+                value={text("letter")}
+                width={160}
+                disabled={locked}
+                onPick={(l) => onSet({ letter: l || null })}
+              />
+            </FormRow>
+            {folderRow}
+          </FormCard>
+          <FormCard title="Identification">
             <FormRow label="Compte">
               <Segmented
                 label="Compte"
@@ -210,81 +297,38 @@ export function ConnectionForm({
                 </FormRow>
               </>
             )}
-            <FormRow label="Lettre de lecteur">
-              <Select
-                label="Lettre de lecteur"
-                choices={letters}
-                value={text("letter")}
-                width={160}
-                disabled={locked}
-                onPick={(l) => onSet({ letter: l || null })}
-              />
-            </FormRow>
-          </>
-        ) : draft.kind === "sftp" ? (
-          <SftpFields
-            draft={draft}
-            via={via}
-            savedFor={sftpSaved}
-            isNew={isNew}
-            password={password}
-            locked={locked}
-            refusal={refusal}
-            onSet={onSet}
-            onPassword={onPassword}
-          />
-        ) : draft.kind === "ftp" ? (
-          <FtpFields
-            draft={draft}
-            savedAccount={savedAccount}
-            isNew={isNew}
-            password={password}
-            locked={locked}
-            refusal={refusal}
-            onSet={onSet}
-            onPassword={onPassword}
-          />
-        ) : draft.kind === "s3" ? (
-          <S3Fields
-            draft={draft}
-            saved={savedS3}
-            componentLine={s3Line}
-            isNew={isNew}
-            password={password}
-            locked={locked}
-            refusal={refusal}
-            onSet={onSet}
-            onPassword={onPassword}
-          />
-        ) : (
+          </FormCard>
+        </>
+      ) : draft.kind === "sftp" ? (
+        <SftpFields {...shared} draft={draft} via={via} savedFor={sftpSaved} />
+      ) : draft.kind === "ftp" ? (
+        <FtpFields {...shared} draft={draft} savedAccount={savedAccount} />
+      ) : draft.kind === "s3" ? (
+        <S3Fields {...shared} draft={draft} saved={savedS3} componentLine={s3Line} />
+      ) : (
+        <FormCard title="Serveur">
+          {nameRow}
           <FormRow label="Adresse">
             <span className="hold-conn-readonly">{String(draft.host ?? draft.bucket ?? "")}</span>
           </FormRow>
-        )}
-        {isNew && (
-          <FormRow label="Nom" hint={refusal("name") ?? "Proposé d’après l’adresse ; modifiable."} refused={Boolean(refusal("name"))}>
-            <input
-              className="hold-set-input hold-conn-input"
-              aria-label="Nom"
-              value={name}
-              disabled={locked}
-              onChange={(e) => onName(e.target.value)}
-            />
-          </FormRow>
-        )}
-        <FormRow label="Groupe" hint={refusal("group")} refused={Boolean(refusal("group"))}>
-          <Select
-            label="Groupe"
-            className="hold-conn-wide"
-            choices={groupChoices}
-            value={text("group")}
-            disabled={locked}
-            onPick={(g) => onSet({ group: g || null })}
-          />
-        </FormRow>
-      </div>
+          {folderRow}
+        </FormCard>
+      )}
     </>
   );
+}
+
+/** What the fields of every kind take: the page's « Nom » and « Dossier » rows, which its « Serveur » card holds, and the form. */
+interface KindProps {
+  nameRow: ReactNode;
+  folderRow: ReactNode;
+  draft: Draft;
+  isNew: boolean;
+  password: string;
+  locked: boolean;
+  refusal: (field: FormField) => string | undefined;
+  onSet: (patch: Draft) => void;
+  onPassword: (password: string) => void;
 }
 
 /** Under an S3 connection's address, « Amazon S3 » only: a compatible service has none (mockup `Reglages.dc.html`, scene
@@ -296,7 +340,7 @@ const S3_ENDPOINT_HINT = "L’adresse que donne le fournisseur (MinIO, Wasabi, S
 const S3_PROFILE_HINT = "Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses clés.";
 
 /**
- * An S3 connection's fields (mockup `Reglages.dc.html`, scene nouvelle; the compatible service's and the keys' lines as in
+ * An S3 connection's cards (mockup `Reglages.dc.html`, scene nouvelle; the compatible service's and the keys' lines as in
  * `Distant.dc.html`, scenes nouvelle-s3 and nouvelle-s3-compatible, asked of design-ux): Adresse (its bucket), Service,
  * Point d’accès and the path style for a compatible one, Région, Accès, then Profil or Clé d’accès, Clé secrète and
  * « Retenir … ». The secret key is never in the form: typed, it goes as the password (dev-back2's contract).
@@ -306,6 +350,8 @@ const S3_PROFILE_HINT = "Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses cl�
  * @returns The lines.
  */
 function S3Fields({
+  nameRow,
+  folderRow,
   draft,
   saved,
   componentLine,
@@ -315,17 +361,7 @@ function S3Fields({
   refusal,
   onSet,
   onPassword,
-}: {
-  draft: Draft;
-  saved: Draft | null;
-  componentLine: string | null;
-  isNew: boolean;
-  password: string;
-  locked: boolean;
-  refusal: (field: FormField) => string | undefined;
-  onSet: (patch: Draft) => void;
-  onPassword: (password: string) => void;
-}) {
+}: KindProps & { saved: Draft | null; componentLine: string | null }) {
   const text = (k: string) => (typeof draft[k] === "string" ? (draft[k] as string) : "");
   const compatible = draft.service === "compatible";
   const keys = draft.access === "keys";
@@ -406,149 +442,155 @@ function S3Fields({
     keepsOne && saved !== null && (["accessKeyId", "service", "endpoint", "region"] as const).every((k) => (saved[k] ?? "") === (draft[k] ?? ""));
   return (
     <>
-      <FormRow
-        label="Adresse"
-        hint={refusal("address") ?? componentLine ?? (compatible ? undefined : S3_HINT)}
-        refused={Boolean(refusal("address") ?? componentLine)}
-      >
-        <input
-          className="hold-set-input hold-conn-input"
-          data-mono
-          aria-label="Adresse"
-          placeholder={isNew ? "s3://bucket" : undefined}
-          autoFocus={isNew}
-          value={text("address")}
-          disabled={locked}
-          onChange={(e) => onSet({ address: e.target.value })}
-        />
-      </FormRow>
-      <FormRow label="Service">
-        <Segmented
-          label="Service"
-          options={[
-            ["amazon", "Amazon S3"],
-            ["compatible", "Autre service compatible S3"],
-          ]}
-          value={compatible ? "compatible" : "amazon"}
-          disabled={locked}
-          onPick={(service) => onSet({ service })}
-        />
-      </FormRow>
-      {compatible ? (
-        <>
-          <FormRow label="Point d’accès" hint={S3_ENDPOINT_HINT}>
-            <input
-              className="hold-set-input hold-conn-input"
-              data-mono
-              aria-label="Point d’accès"
-              value={text("endpoint")}
-              disabled={locked}
-              onChange={(e) => onSet({ endpoint: e.target.value })}
-            />
-          </FormRow>
-          <FormRow label="Région">
-            <input
-              className="hold-set-input hold-conn-input hold-conn-region"
-              data-mono
-              aria-label="Région"
-              value={text("region")}
-              disabled={locked}
-              onChange={(e) => {
-                byHand.current = true;
-                onSet({ region: e.target.value });
-              }}
-            />
-            <Check
-              text="Adresse avec le bucket dans le chemin"
-              on={draft.pathStyle === true}
-              disabled={locked}
-              onFlip={(pathStyle) => onSet({ pathStyle })}
-            />
-          </FormRow>
-        </>
-      ) : (
-        <FormRow label="Région">
-          <Select
-            label="Région"
-            className="hold-conn-wide"
-            choices={regionChoices}
-            value={text("region") || (keys ? "" : profileRegion) || "us-east-1"}
+      <FormCard title="Serveur">
+        {nameRow}
+        <FormRow
+          label="Adresse"
+          hint={refusal("address") ?? componentLine ?? (compatible ? undefined : S3_HINT)}
+          refused={Boolean(refusal("address") ?? componentLine)}
+        >
+          <input
+            className="hold-set-input hold-conn-input"
+            data-mono
+            aria-label="Adresse"
+            placeholder={isNew ? "s3://bucket" : undefined}
+            autoFocus={isNew}
+            value={text("address")}
             disabled={locked}
-            onPick={(region) => {
-              byHand.current = true;
-              onSet({ region });
-            }}
+            onChange={(e) => onSet({ address: e.target.value })}
           />
         </FormRow>
-      )}
-      <FormRow label="Accès">
-        <Segmented
-          label="Accès"
-          options={[
-            ["profile", "Profil AWS"],
-            ["keys", "Clés d’accès"],
-          ]}
-          value={keys ? "keys" : "profile"}
-          disabled={locked}
-          onPick={(access) => onSet({ access })}
-        />
-      </FormRow>
-      {keys ? (
-        <>
-          <FormRow label="Clé d’accès">
-            <input
-              className="hold-set-input hold-conn-input"
-              data-mono
-              aria-label="Clé d’accès"
-              value={text("accessKeyId")}
-              disabled={locked}
-              onChange={(e) => onSet({ accessKeyId: e.target.value })}
-            />
-          </FormRow>
-          <FormRow label="Clé secrète">
-            <input
-              className="hold-set-input hold-conn-input"
-              data-mono
-              type="password"
-              aria-label="Clé secrète"
-              placeholder={kept ? KEPT_DOTS : undefined}
-              data-kept={kept || undefined}
-              value={password}
-              disabled={locked}
-              onChange={(e) => onPassword(e.target.value)}
-            />
-          </FormRow>
-          <FormRow label="">
-            <Check
-              text="Retenir la clé secrète dans le Gestionnaire d’identification de Windows"
-              on={draft.remember !== false}
-              disabled={locked}
-              onFlip={(remember) => onSet({ remember })}
-            />
-          </FormRow>
-        </>
-      ) : (
-        <FormRow label="Profil" hint={S3_PROFILE_HINT}>
-          {profileChoices.length > 0 ? (
-            <Select
-              label="Profil"
-              className="hold-conn-wide"
-              choices={profileChoices}
-              value={text("profile") || (profileChoices[0]?.value ?? "")}
-              disabled={locked}
-              onPick={(profile) => onSet({ profile })}
-            />
-          ) : (
-            <Select label="Profil" className="hold-conn-wide" choices={[{ value: "", text: "Aucun profil" }]} value="" disabled onPick={() => {}} />
-          )}
+        <FormRow label="Service">
+          <Segmented
+            label="Service"
+            options={[
+              ["amazon", "Amazon S3"],
+              ["compatible", "Autre service compatible S3"],
+            ]}
+            value={compatible ? "compatible" : "amazon"}
+            disabled={locked}
+            onPick={(service) => onSet({ service })}
+          />
         </FormRow>
-      )}
+        {compatible ? (
+          <>
+            <FormRow label="Point d’accès" hint={S3_ENDPOINT_HINT}>
+              <input
+                className="hold-set-input hold-conn-input"
+                data-mono
+                aria-label="Point d’accès"
+                value={text("endpoint")}
+                disabled={locked}
+                onChange={(e) => onSet({ endpoint: e.target.value })}
+              />
+            </FormRow>
+            <FormRow label="Région">
+              <input
+                className="hold-set-input hold-conn-input hold-conn-region"
+                data-mono
+                aria-label="Région"
+                value={text("region")}
+                disabled={locked}
+                onChange={(e) => {
+                  byHand.current = true;
+                  onSet({ region: e.target.value });
+                }}
+              />
+              <Check
+                text="Adresse avec le bucket dans le chemin"
+                on={draft.pathStyle === true}
+                disabled={locked}
+                onFlip={(pathStyle) => onSet({ pathStyle })}
+              />
+            </FormRow>
+          </>
+        ) : (
+          <FormRow label="Région">
+            <Select
+              label="Région"
+              className="hold-conn-wide"
+              choices={regionChoices}
+              value={text("region") || (keys ? "" : profileRegion) || "us-east-1"}
+              disabled={locked}
+              onPick={(region) => {
+                byHand.current = true;
+                onSet({ region });
+              }}
+            />
+          </FormRow>
+        )}
+        {folderRow}
+      </FormCard>
+      <FormCard title="Identification">
+        <FormRow label="Accès">
+          <Segmented
+            label="Accès"
+            options={[
+              ["profile", "Profil AWS"],
+              ["keys", "Clés d’accès"],
+            ]}
+            value={keys ? "keys" : "profile"}
+            disabled={locked}
+            onPick={(access) => onSet({ access })}
+          />
+        </FormRow>
+        {keys ? (
+          <>
+            <FormRow label="Clé d’accès">
+              <input
+                className="hold-set-input hold-conn-input"
+                data-mono
+                aria-label="Clé d’accès"
+                value={text("accessKeyId")}
+                disabled={locked}
+                onChange={(e) => onSet({ accessKeyId: e.target.value })}
+              />
+            </FormRow>
+            <FormRow label="Clé secrète">
+              <input
+                className="hold-set-input hold-conn-input"
+                data-mono
+                type="password"
+                aria-label="Clé secrète"
+                placeholder={kept ? KEPT_DOTS : undefined}
+                data-kept={kept || undefined}
+                value={password}
+                disabled={locked}
+                onChange={(e) => onPassword(e.target.value)}
+              />
+            </FormRow>
+            <FormRow label="">
+              <Check
+                text="Retenir la clé secrète dans le Gestionnaire d’identification de Windows"
+                on={draft.remember !== false}
+                disabled={locked}
+                onFlip={(remember) => onSet({ remember })}
+              />
+            </FormRow>
+          </>
+        ) : (
+          <FormRow label="Profil" hint={S3_PROFILE_HINT}>
+            {profileChoices.length > 0 ? (
+              <Select
+                label="Profil"
+                className="hold-conn-wide"
+                choices={profileChoices}
+                value={text("profile") || (profileChoices[0]?.value ?? "")}
+                disabled={locked}
+                onPick={(profile) => onSet({ profile })}
+              />
+            ) : (
+              <Select label="Profil" className="hold-conn-wide" choices={[{ value: "", text: "Aucun profil" }]} value="" disabled onPick={() => {}} />
+            )}
+          </FormRow>
+        )}
+      </FormCard>
     </>
   );
 }
 
 /**
- * An SFTP connection's fields (mockup `Reglages.dc.html`, scene sftp; design-ux qitem-20261227185846-47acd491): Adresse,
+ * An SFTP connection's cards (mockup `Reglages.dc.html`, scene sftp; design-ux qitem-20261227185846-47acd491): Adresse,
  * Authentification (« Agent SSH », « Clé », « Mot de passe »), the key and « Parcourir… » or the password and « Retenir … »,
  * « Passer par », the host key read only.
  * @param props - The form's `draft`, `via`, the line of « Passer par », `savedFor` (`sftpKeptFor` of it as saved),
@@ -556,6 +598,8 @@ function S3Fields({
  * @returns The lines.
  */
 function SftpFields({
+  nameRow,
+  folderRow,
   draft,
   via,
   savedFor,
@@ -565,17 +609,7 @@ function SftpFields({
   refusal,
   onSet,
   onPassword,
-}: {
-  draft: Draft;
-  via: ReactNode;
-  savedFor: string | null;
-  isNew: boolean;
-  password: string;
-  locked: boolean;
-  refusal: (field: FormField) => string | undefined;
-  onSet: (patch: Draft) => void;
-  onPassword: (password: string) => void;
-}) {
+}: KindProps & { via: ReactNode; savedFor: string | null }) {
   const text = (k: string) => (typeof draft[k] === "string" ? (draft[k] as string) : "");
   const auth = draft.auth === "key" || draft.auth === "password" ? draft.auth : "agent";
   const hostKey = isHostKey(draft.hostKey) ? draft.hostKey : null;
@@ -587,30 +621,36 @@ function SftpFields({
   const addressRefusal = refusal("address") ?? refusal("host") ?? refusal("port");
   return (
     <>
-      <FormRow label="Adresse" hint={addressRefusal ?? SFTP_HINT} refused={Boolean(addressRefusal)}>
-        <input
-          className="hold-set-input hold-conn-input"
-          data-mono
-          aria-label="Adresse"
-          placeholder={isNew ? SFTP_EXAMPLE : undefined}
-          autoFocus={isNew}
-          value={text("address")}
-          disabled={locked}
-          onChange={(e) => onSet(sftpMoved(draft, savedFor, { address: e.target.value }))}
+      <FormCard title="Serveur">
+        {nameRow}
+        <FormRow label="Adresse" hint={addressRefusal ?? SFTP_HINT} refused={Boolean(addressRefusal)}>
+          <input
+            className="hold-set-input hold-conn-input"
+            data-mono
+            aria-label="Adresse"
+            placeholder={isNew ? SFTP_EXAMPLE : undefined}
+            autoFocus={isNew}
+            value={text("address")}
+            disabled={locked}
+            onChange={(e) => onSet(sftpMoved(draft, savedFor, { address: e.target.value }))}
+          />
+        </FormRow>
+        {via}
+        {folderRow}
+      </FormCard>
+      <FormCard title="Identification">
+        <SignInRows
+          auth={auth}
+          keyPath={text("key")}
+          remember={draft.remember !== false}
+          password={password}
+          kept={kept}
+          locked={locked}
+          onSet={onSet}
+          onPassword={onPassword}
         />
-      </FormRow>
-      <SignInRows
-        auth={auth}
-        keyPath={text("key")}
-        remember={draft.remember !== false}
-        password={password}
-        kept={kept}
-        locked={locked}
-        onSet={onSet}
-        onPassword={onPassword}
-      />
-      {via}
-      <HostKeyRow hostKey={hostKey} help={VERIFY_LATER} />
+        <HostKeyRow hostKey={hostKey} help={VERIFY_LATER} />
+      </FormCard>
     </>
   );
 }
@@ -639,6 +679,8 @@ function ftpWithUser(address: string, user: string): string {
  * @returns The lines.
  */
 function FtpFields({
+  nameRow,
+  folderRow,
   draft,
   savedAccount,
   isNew,
@@ -647,16 +689,7 @@ function FtpFields({
   refusal,
   onSet,
   onPassword,
-}: {
-  draft: Draft;
-  savedAccount: string | null;
-  isNew: boolean;
-  password: string;
-  locked: boolean;
-  refusal: (field: FormField) => string | undefined;
-  onSet: (patch: Draft) => void;
-  onPassword: (password: string) => void;
-}) {
+}: KindProps & { savedAccount: string | null }) {
   const addressRef = useRef<HTMLInputElement>(null);
   const address = typeof draft.address === "string" ? draft.address : "";
   const tls = ftpTls(draft);
@@ -713,77 +746,83 @@ function FtpFields({
   const addressRefusal = refusal("address") ?? refusal("host") ?? refusal("port") ?? refusal("user");
   return (
     <>
-      <FormRow label="Adresse" hint={addressRefusal ?? FTP_HINT} refused={Boolean(addressRefusal)}>
-        <input
-          ref={addressRef}
-          className="hold-set-input hold-conn-input"
-          data-mono
-          aria-label="Adresse"
-          placeholder={isNew ? FTP_EXAMPLE : undefined}
-          autoFocus={isNew}
-          value={address}
-          disabled={locked}
-          onChange={(e) => onAddress(e.target.value)}
-        />
-      </FormRow>
-      {/* the 990 hint in implicit FTPS, the warning in coral without encryption: one place, never both (design-ux, b) */}
-      <FormRow
-        label="Chiffrement"
-        hint={tls === "implicit" ? FTP_IMPLICIT_HINT : tls === "none" ? FTP_CLEAR_WARNING : undefined}
-        refused={tls === "none"}
-      >
-        <Segmented
+      <FormCard title="Serveur">
+        {nameRow}
+        <FormRow label="Adresse" hint={addressRefusal ?? FTP_HINT} refused={Boolean(addressRefusal)}>
+          <input
+            ref={addressRef}
+            className="hold-set-input hold-conn-input"
+            data-mono
+            aria-label="Adresse"
+            placeholder={isNew ? FTP_EXAMPLE : undefined}
+            autoFocus={isNew}
+            value={address}
+            disabled={locked}
+            onChange={(e) => onAddress(e.target.value)}
+          />
+        </FormRow>
+        {/* the 990 hint in implicit FTPS, the warning in coral without encryption: one place, never both (design-ux, b) */}
+        <FormRow
           label="Chiffrement"
-          options={[
-            ["explicit", "FTPS explicite"],
-            ["implicit", "FTPS implicite"],
-            ["none", "Aucun : FTP simple"],
-          ]}
-          value={tls}
-          disabled={locked}
-          onPick={(t) => onTls(t)}
-        />
-      </FormRow>
-      <FormRow label="">
-        <Check text="Anonyme" on={anonymous} disabled={locked} onFlip={onAnonymous} />
-      </FormRow>
-      {!anonymous && (
-        <>
-          <FormRow label="Mot de passe">
-            <input
-              className="hold-set-input hold-conn-input"
-              data-mono
-              type="password"
-              aria-label="Mot de passe"
-              placeholder={kept ? KEPT_DOTS : undefined}
-              data-kept={kept || undefined}
-              value={password}
-              disabled={locked}
-              onChange={(e) => onPassword(e.target.value)}
-            />
-          </FormRow>
-          <FormRow label="">
-            <Check
-              text="Retenir le mot de passe dans le Gestionnaire d’identification de Windows"
-              on={draft.remember !== false}
-              disabled={locked}
-              onFlip={(remember) => onSet({ remember })}
-            />
-          </FormRow>
-        </>
-      )}
-      <FormRow label="Mode">
-        <Segmented
-          label="Mode"
-          options={[
-            ["passive", "Passif"],
-            ["active", "Actif"],
-          ]}
-          value={draft.passive === false ? "active" : "passive"}
-          disabled={locked}
-          onPick={(m) => onSet({ passive: m === "passive" })}
-        />
-      </FormRow>
+          hint={tls === "implicit" ? FTP_IMPLICIT_HINT : tls === "none" ? FTP_CLEAR_WARNING : undefined}
+          refused={tls === "none"}
+        >
+          <Segmented
+            label="Chiffrement"
+            options={[
+              ["explicit", "FTPS explicite"],
+              ["implicit", "FTPS implicite"],
+              ["none", "Aucun : FTP simple"],
+            ]}
+            value={tls}
+            disabled={locked}
+            onPick={(t) => onTls(t)}
+          />
+        </FormRow>
+        <FormRow label="Mode">
+          <Segmented
+            label="Mode"
+            options={[
+              ["passive", "Passif"],
+              ["active", "Actif"],
+            ]}
+            value={draft.passive === false ? "active" : "passive"}
+            disabled={locked}
+            onPick={(m) => onSet({ passive: m === "passive" })}
+          />
+        </FormRow>
+        {folderRow}
+      </FormCard>
+      <FormCard title="Identification">
+        <FormRow label="">
+          <Check text="Anonyme" on={anonymous} disabled={locked} onFlip={onAnonymous} />
+        </FormRow>
+        {!anonymous && (
+          <>
+            <FormRow label="Mot de passe">
+              <input
+                className="hold-set-input hold-conn-input"
+                data-mono
+                type="password"
+                aria-label="Mot de passe"
+                placeholder={kept ? KEPT_DOTS : undefined}
+                data-kept={kept || undefined}
+                value={password}
+                disabled={locked}
+                onChange={(e) => onPassword(e.target.value)}
+              />
+            </FormRow>
+            <FormRow label="">
+              <Check
+                text="Retenir le mot de passe dans le Gestionnaire d’identification de Windows"
+                on={draft.remember !== false}
+                disabled={locked}
+                onFlip={(remember) => onSet({ remember })}
+              />
+            </FormRow>
+          </>
+        )}
+      </FormCard>
     </>
   );
 }

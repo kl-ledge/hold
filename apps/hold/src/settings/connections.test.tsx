@@ -354,7 +354,7 @@ test("what is typed while « Créer » is not answered stays, to apply to the ne
   await again({ view: listed([["c9", "films (nas)", null]], []) });
   expect(nameField()!.value).toBe("cinéma");
   expect(password().value).toBe("deux");
-  // (the rest is as Rust saved it, and the keyboard is still in « Nom », now the title)
+  // (the rest is as Rust saved it, and the keyboard is still in « Nom »)
   expect(screen.getByRole("textbox", { name: "Utilisateur" })).toHaveProperty("value", "NAS\\rust");
   expect(document.activeElement).toBe(nameField());
   expect(screen.getByRole("status").textContent).toBe("Créé.");
@@ -867,17 +867,18 @@ test("at the type's step, the digit is read by its key: AZERTY's top row and the
   expect(screen.getByRole("button", { name: "Créer" })).toBeTruthy();
 });
 
-test("Échap closing « Groupe »'s list stays in the form (review-qa M4)", async () => {
+test("Échap closing « Dossier »'s list stays in the form (review-qa M4)", async () => {
   await shown();
   fireEvent.click(screen.getByRole("button", { name: "Nouvelle connexion" }));
   fireEvent.keyDown(screen.getByRole("radio"), { key: "&", code: "Digit1" });
-  fireEvent.click(screen.getByRole("button", { name: "Groupe" }));
-  expect(screen.getByRole("listbox", { name: "Groupe" })).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("listbox", { name: "Groupe" }), { key: "Escape" });
-  expect(screen.queryByRole("listbox", { name: "Groupe" })).toBeNull();
+  const folder = screen.getByRole("combobox", { name: "Dossier" });
+  fireEvent.click(folder);
+  expect(screen.getByRole("listbox", { name: "Dossier" })).toBeTruthy();
+  fireEvent.keyDown(folder, { key: "Escape" });
+  expect(screen.queryByRole("listbox", { name: "Dossier" })).toBeNull();
   expect(screen.getByRole("button", { name: "Créer" })).toBeTruthy();
   // a second Échap, on the form, goes back as before
-  fireEvent.keyDown(screen.getByRole("button", { name: "Groupe" }), { key: "Escape" });
+  fireEvent.keyDown(folder, { key: "Escape" });
   expect(screen.queryByRole("button", { name: "Créer" })).toBeNull();
 });
 
@@ -1260,9 +1261,9 @@ test("an FTP connection (mockup scene ftp): Adresse and its hint, Chiffrement, A
       screen.getByRole("checkbox", { name: "Retenir le mot de passe dans le Gestionnaire d’identification de Windows" }).getAttribute("aria-checked"),
     ).toBe("true");
     expect(screen.getByRole("radio", { name: "Passif" }).getAttribute("aria-checked")).toBe("true");
-    // the order of the mockup and of design-ux (a): Adresse, Chiffrement, Anonyme, Mot de passe, Retenir, Mode, Groupe
+    // the two cards of the spec's table: the server, then how to sign in
     const labels = [...document.querySelectorAll(".hold-conn-label")].map((l) => l.textContent);
-    expect(labels).toEqual(["Adresse", "Chiffrement", "", "Mot de passe", "", "Mode", "Groupe"]);
+    expect(labels).toEqual(["Nom", "Adresse", "Chiffrement", "Mode", "Dossier", "", "Mot de passe", ""]);
     // nothing changed: « Appliquer » greyed
     expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("radio", { name: "Actif" }));
@@ -1413,7 +1414,7 @@ test("a new FTP connection (design-ux, c): the example, FTPS explicite and Passi
   expect(screen.getByRole("checkbox", { name: "Anonyme" }).getAttribute("aria-checked")).toBe("false");
   expect(screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked")).toBe("true");
   const labels = [...document.querySelectorAll(".hold-conn-label")].map((l) => l.textContent);
-  expect(labels).toEqual(["Adresse", "Chiffrement", "", "Mot de passe", "", "Mode", "Nom", "Groupe"]);
+  expect(labels).toEqual(["Nom", "Adresse", "Chiffrement", "Mode", "Dossier", "", "Mot de passe", ""]);
   fireEvent.change(address, { target: { value: "ftps://moi@ftp.exemple.fr/www" } });
   expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "ftp.exemple.fr");
   // no port typed: implicit FTPS adds none (rule 5)
@@ -1720,4 +1721,132 @@ test("an FTP connection moved to port 70000: « Appliquer » sends nothing and s
   } finally {
     delete forms.c6;
   }
+});
+
+/** The labels of a card, an empty one left out. */
+const cardLabels = (name: string) =>
+  [...screen.getByRole("region", { name }).querySelectorAll(".hold-conn-label")].map((l) => l.textContent).filter(Boolean);
+
+test("each kind's page: its fields in the cards « Serveur » and « Identification », in the spec's order", async () => {
+  const base = { group: null, remember: true, hostKey: null };
+  forms.k1 = {
+    ...base,
+    id: "k1",
+    name: "k",
+    kind: "sftp",
+    host: "vps.exemple.fr",
+    user: "alice",
+    address: "sftp://alice@vps.exemple.fr",
+    auth: "password",
+    key: "",
+  };
+  forms.k2 = {
+    ...base,
+    id: "k2",
+    name: "k",
+    kind: "ftp",
+    host: "ftp.exemple.fr",
+    user: "alice",
+    start: "",
+    tls: "explicit",
+    passive: true,
+    anonymous: false,
+  };
+  forms.k3 = {
+    ...base,
+    id: "k3",
+    name: "k",
+    kind: "s3",
+    address: "s3://photos",
+    service: "compatible",
+    endpoint: "https://s3.exemple.fr",
+    region: "",
+    access: "keys",
+    accessKeyId: "A",
+    pathStyle: false,
+  };
+  forms.k4 = { ...base, id: "k4", name: "k", kind: "smb", share: "\\\\nas\\photos", account: "other", user: "alice", letter: null };
+  const expected: [string, string[], string[]][] = [
+    ["k1", ["Nom", "Adresse", "Passer par", "Dossier"], ["Authentification", "Mot de passe", "Empreinte de l’hôte"]],
+    ["k2", ["Nom", "Adresse", "Chiffrement", "Mode", "Dossier"], ["Mot de passe"]],
+    ["k3", ["Nom", "Adresse", "Service", "Point d’accès", "Région", "Dossier"], ["Accès", "Clé d’accès", "Clé secrète"]],
+    ["k4", ["Nom", "Adresse", "Lettre de lecteur", "Dossier"], ["Compte", "Utilisateur", "Mot de passe"]],
+  ];
+  try {
+    for (const [id, server, sign] of expected) {
+      await shown({ view: listed([[id, "k", null]], []) });
+      await open("k");
+      expect(cardLabels("Serveur")).toEqual(server);
+      expect(cardLabels("Identification")).toEqual(sign);
+      cleanup();
+    }
+  } finally {
+    for (const [id] of expected) delete forms[id];
+  }
+});
+
+test("the page's title follows the name typed, « Nouvelle connexion » without one", async () => {
+  await shown();
+  await open("depot");
+  const title = () => screen.getByRole("heading", { level: 1 }).textContent;
+  expect(title()).toBe("depot");
+  fireEvent.change(nameField()!, { target: { value: "archives" } });
+  expect(title()).toBe("archives");
+  fireEvent.change(nameField()!, { target: { value: "" } });
+  expect(title()).toBe("Nouvelle connexion");
+});
+
+const NESTED = ["Travail", "Travail/Prod", "Perso"];
+const folderField = () => screen.getByRole<HTMLInputElement>("combobox", { name: "Dossier" });
+const folderOptions = () => screen.queryAllByRole("option").map((o) => o.textContent);
+const typeFolder = (value: string) => fireEvent.change(folderField(), { target: { value } });
+const applied = async () => {
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+  return calls.filter((c) => c[0] === "apply").at(-1)?.[2] as { group: string | null };
+};
+
+test("« Dossier » proposes the folders as « Travail / Prod » and sends the path of the one picked", async () => {
+  await shown({ view: { ...connections, groups: NESTED } });
+  await open("photos (nas)");
+  expect(folderField().value).toBe("Perso");
+  expect(screen.getByText("Un dossier qui n’existe pas est créé. « / » fait un sous-dossier : Travail/Documents/Production.")).toBeTruthy();
+  // unchanged: every folder, not only the one that matches
+  fireEvent.click(folderField());
+  expect(folderOptions()).toEqual(["Travail", "Travail / Prod", "Perso"]);
+  typeFolder("prod");
+  expect(folderOptions()).toEqual(["Travail / Prod"]);
+  fireEvent.click(screen.getByRole("option", { name: "Travail / Prod" }));
+  expect(folderField().value).toBe("Travail / Prod");
+  expect((await applied()).group).toBe("Travail/Prod");
+});
+
+test("« Dossier » keeps a free text, cleans it, and sends null once emptied", async () => {
+  await shown({ view: { ...connections, groups: NESTED } });
+  await open("photos (nas)");
+  typeFolder(" Travail /  / Archives / ");
+  expect(folderField().value).toBe(" Travail /  / Archives / ");
+  fireEvent.blur(folderField());
+  expect(folderField().value).toBe("Travail / Archives");
+  expect((await applied()).group).toBe("Travail/Archives");
+  typeFolder(" / ");
+  expect((await applied()).group).toBeNull();
+});
+
+test("« Dossier » typed as the folder it already is, is no change", async () => {
+  await shown({ view: { ...connections, groups: NESTED } });
+  await open("photos (nas)");
+  typeFolder("Travail / Prod");
+  expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", false);
+  typeFolder(" Perso ");
+  fireEvent.blur(folderField());
+  expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
+});
+
+test("Rust's refusal under `group` shows under « Dossier »", async () => {
+  await shown();
+  await open("photos (nas)");
+  typeFolder("Ailleurs");
+  answer.next = { id: null, line: null, refusals: [{ field: "group", text: "Nom de dossier refusé." }], gone: false } as unknown as FormAnswer;
+  await applied();
+  expect(folderField().closest(".hold-conn-cell")!.querySelector("[data-refused]")!.textContent).toBe("Nom de dossier refusé.");
 });

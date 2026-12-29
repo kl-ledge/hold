@@ -12,6 +12,14 @@ export const parentOf = (path: string): string | null => {
 /** A path as a person reads it: `Travail / Prod`. */
 export const shownPath = (path: string): string => path.replaceAll("/", " / ");
 
+/** A path as typed (`Travail / Prod /`) as it is sent: no space around `/`, no empty name; `null`: no folder. */
+export const cleanPath = (typed: string): string | null =>
+  typed
+    .split("/")
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .join("/") || null;
+
 /** Whether `path` is `folder` or inside it. */
 export const isWithin = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}/`);
 

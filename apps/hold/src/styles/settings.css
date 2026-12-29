@@ -2280,6 +2280,53 @@
   gap: 6px 12px;
   align-items: start;
 }
+/* (a line is two cells of a grid, but in a card, where it is a row) */
+.hold-conn-line {
+  display: contents;
+}
+/* A connection's page: the two cards « Serveur » and « Identification » (mockup `reglages-connexions`, #A.3.p). Not
+   clipped: a list opens out of a row. */
+.hold-form-card h2 {
+  margin: 6px 0 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.hold-form-box {
+  border: 1px solid var(--at-line);
+  border-radius: 12px;
+  background: var(--at-card);
+}
+.hold-form-box > .hold-conn-line {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 9px 16px;
+}
+.hold-form-box > .hold-conn-line + .hold-conn-line {
+  border-top: 1px solid var(--at-line);
+}
+.hold-form-box .hold-conn-cell {
+  gap: 3px;
+}
+.hold-form-box .hold-conn-label {
+  padding-top: 0;
+  color: var(--at-ink);
+}
+h1.hold-conn-title {
+  display: block;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: hidden;
+  font-size: 22px;
+  line-height: 30px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .hold-conn-label {
   padding-top: 7px;
   color: var(--at-ink2);
@@ -2392,6 +2439,46 @@
 }
 .hold-conn-controls .hold-set-check {
   text-align: left;
+}
+
+/* A field that suggests (« Dossier »): its list under it, as wide. */
+.hold-combo {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.hold-combo > .hold-conn-input[data-clear] {
+  padding-right: 34px;
+}
+.hold-settings .hold-combo-clear {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--at-ink2);
+  font-size: 16px;
+}
+.hold-set-menu.hold-combo-menu {
+  top: 38px;
+  width: 100%;
+  max-height: min(240px, 60vh);
+  overflow-y: auto;
+}
+.hold-combo-menu > * {
+  flex-shrink: 0;
+}
+.hold-combo-detail {
+  color: var(--at-ink2);
+}
+.hold-combo-note {
+  margin: 0;
+  padding: 7px 10px;
+  color: var(--at-ink2);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 /* Bastions (mockup sources-distantes/bastions) */
@@ -2520,6 +2607,10 @@
   }
   .hold-conn-page .hold-conn-label:empty {
     display: none;
+  }
+  .hold-form-box > .hold-conn-line {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
   .hold-conn-actions {
     flex-wrap: wrap;

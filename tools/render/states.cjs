@@ -2079,6 +2079,26 @@ for (const [name, settingsAct] of Object.entries(connexionsScenes))
       settingsAct,
       size,
     });
+// a connection's page, its two cards (mockup `reglages-connexions`, #A.3.p); « dossiers », the folders « Dossier » suggests
+for (const [name, from, row, list] of [
+  ["sftp", "reglages-sftp", "c1"],
+  ["ftp", "reglages-ftp", "c5"],
+  ["s3", "reglages-s3", "c4"],
+  ["smb", "reglages-smb", "c6"],
+  ["dossiers", "reglages-sftp", "c1", true],
+])
+  for (const size of [
+    [1280, 800],
+    [720, 420],
+  ])
+    STATES.push({
+      name: `reglages-fiche-${name}-${size.join("x")}`,
+      state: "normal",
+      ops6: from,
+      settingsSection: "Connexions",
+      settingsAct: { steps: [[`[data-id="${row}"]`], ...(list ? [['[role="combobox"][aria-label="Dossier"]']] : [])] },
+      size,
+    });
 // (a bastion gone: Rust's line under « Passer par », tools/render/window.cjs)
 LOT6["reglages-bastions-introuvable"] = (s) => {
   LOT6["reglages-bastions"](s);
