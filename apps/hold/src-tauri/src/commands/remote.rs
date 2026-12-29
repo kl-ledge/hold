@@ -125,11 +125,14 @@ pub async fn s3_bucket_region(bucket: String) -> Option<String> {
         .flatten()
 }
 
-/// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form; `None` for
-/// a connection gone. Never a secret.
+/// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form, after the
+/// changes already queued; `None` for a connection gone. Never a secret.
 #[tauri::command]
 pub async fn connection_form(app: AppHandle, id: ConnectionId) -> Option<serde_json::Value> {
-    hub(&app).connection_form(id)
+    tauri::async_runtime::spawn_blocking(move || hub(&app).connection_form(id))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// « Créer »: `form`, a connection as `settings.json` writes it without its `id`, saved, and
@@ -272,7 +275,8 @@ pub async fn connection_folder_move(
     .flatten()
 }
 
-/// « Supprimer le dossier »: what is inside goes up to its parent.
+/// « Supprimer le dossier »: what is inside goes up to its parent. Answers once it is done: the
+/// view's folds follow then. The view sends it in its intents' queue, after a connection dropped.
 #[tauri::command]
 pub async fn connection_folder_remove(app: AppHandle, path: String) {
     let _ = tauri::async_runtime::spawn_blocking(move || {

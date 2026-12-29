@@ -951,12 +951,14 @@ impl Hub {
     }
 
     /// Connection `id` as `settings.json` writes it, for Paramètres › Connexions' form, read
-    /// under the lock; `None` for a connection gone. Never a secret.
+    /// after the changes already queued (its folder's new name, left by the click that opens
+    /// the page); `None` for a connection gone. Never a secret. Waits for the queue: never on
+    /// the window's thread.
     pub fn connection_form(
         &self,
         id: hold_core::remote::ConnectionId,
     ) -> Option<serde_json::Value> {
-        lock(&self.inner.core).connection_form(id)
+        self.ask(move |core| (core.connection_form(id), Effects::default()))?
     }
 
     /// Which way `draft`, a connection's form, goes, read under the lock.
