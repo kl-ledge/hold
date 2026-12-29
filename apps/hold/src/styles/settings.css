@@ -1847,6 +1847,10 @@
 .hold-conn-filter:focus-within {
   border-color: var(--at-coral);
 }
+/* the field's own border says where the keyboard is: no second ring inside it, as « Chercher un réglage » */
+.hold-settings .hold-conn-filter input:focus-visible {
+  outline: none;
+}
 /* a folder's heading: its path, whose parents open their menu, then its two buttons. The parents are cut before its own
    name; a name being edited may have its refusal under it, so all is on the first line. */
 .hold-conn-folder-line {
