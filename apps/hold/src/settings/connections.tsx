@@ -24,6 +24,7 @@ import {
   sftpName,
   portRefusal,
   ftpAccountOf,
+  ftpMoved,
 } from "./connectionDraft";
 import { NEW_NAME, ConnectionForm } from "./connectionForm";
 import { ConnectionList, ConnectionTabs, ONCE, type ConnectionsTab } from "./connectionList";
@@ -332,15 +333,21 @@ export function ConnectionsSection({
   const openBastion = (id: string) => leave(() => show({ at: "bastion", id }));
   /** A connection that goes through `bastion`, opened from there: the way back is the bastions' tab. */
   const openThrough = (id: string, bastion: string) => show({ at: "connection", id, from: bastion });
-  // « Bastion »: the one an SFTP connection's form goes through, and the way it goes
+  // « Bastion »: the one a connection's form goes through, SMB's apart, and the way it goes
   const via = typeof draft?.bastion === "string" ? draft.bastion : null;
   const route = useRoute(
-    draft?.kind === "sftp" ? sent(draft) : null,
+    draft && draft.kind !== "smb" ? sent(draft) : null,
     connections.bastions.some((b) => b.id === via),
   );
   // another way than the one saved: the password kept is not for it (Rust forgets it at « Appliquer »)
   const sftpSaved = saved0?.kind === "sftp" ? sftpKeptFor({ ...saved0, address: sftpCompose(saved0) }) : null;
-  const goBy = (id: string | undefined) => draft && set(sftpMoved(draft, sftpSaved, { bastion: id }));
+  // (S3: its key signs and is never sent, so it is kept whatever the way)
+  const goBy = (id: string | undefined) => {
+    if (!draft) return;
+    if (draft.kind === "sftp") set(sftpMoved(draft, sftpSaved, { bastion: id }));
+    else if (draft.kind === "ftp") set(ftpMoved(draft, saved0?.kind === "ftp" ? ftpAccountOf(saved0) : null, id));
+    else set({ bastion: id });
+  };
   const bastionAdded = (id: string) => {
     setAdding(false);
     setFresh(id);
@@ -687,6 +694,7 @@ export function ConnectionsSection({
                     via={
                       <BastionField
                         value={via}
+                        proxied={draft.kind === "ftp" && draft.proxy === true}
                         route={route}
                         bastions={connections.bastions}
                         locked={locked}

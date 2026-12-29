@@ -11,6 +11,9 @@
 //! it: the fixed bucket's `HeadBucket`, else `ListBuckets` (an account that may not list them
 //! still opens: its root says so, spec). All within [`CONNECT_SECONDS`]. A secret is never
 //! written anywhere and never said.
+//!
+//! Behind an SSH bastion, every connection to the service goes through it, for as long as the
+//! session lives ([`Door`]); the account's own (SSO, STS) do not.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -22,14 +25,18 @@ use aws_sdk_s3::config::{Credentials, Region};
 use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{BucketVersioningStatus, CompletedMultipartUpload, CompletedPart};
+use aws_smithy_runtime_api::client::http::SharedHttpClient;
 use aws_smithy_runtime_api::client::orchestrator::HttpResponse;
 use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::listing::ListError;
 use hold_core::ops::Stamp;
 use hold_core::remote::connection::{S3Access, S3Service};
-use hold_core::remote::session::CONNECT_SECONDS;
+use hold_core::remote::session::{self, CONNECT_SECONDS};
 use hold_core::remote::{Connection, ConnectionSettings, Dates, Health, Refusal, Secret};
 use hold_engine::remote::{Access, Conditions, PutWhen, RemoteError, RemoteSource, Session};
+use hold_remote::bastion::{self, Door};
+
+use crate::https;
 
 /// How long one request may take once connected (spec, « Délais »).
 const ASK_SECONDS: u64 = 20;
@@ -64,18 +71,44 @@ impl RemoteSource for S3 {
         access: &Access<'_>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
-        access.without_hop()?;
+        // (whoever calls: a bastion chosen never becomes a direct connection)
+        if access.connection.bastion.is_some() && access.hop.is_none() {
+            return Err(Refusal::BastionGone);
+        }
         // (a certificate trusted is the connection's `trustedCert`, not a key to add)
         let connection = access.connection;
         let params = Params::of(connection, access.secret)?;
         let profile = params.profile_said();
-        on_step(steps::CONNECTING);
-        let (http, check) = crate::https::client(connection.trusted_cert.as_deref())
-            .map_err(|why| Refusal::Refused { why })?;
-        let client = hold_remote::runtime().block_on(params.client(http.clone()));
+        let door = match &access.hop {
+            None => None,
+            Some(hop) => {
+                let mut step = |s: &str| on_step(s);
+                let door = hold_remote::runtime().block_on(Door::open(hop, &mut step))?;
+                Some(Arc::new(door))
+            }
+        };
+        match &access.hop {
+            None => on_step(steps::CONNECTING),
+            Some(hop) => on_step(&bastion::steps::behind(&connection.name, &hop.hop.name)),
+        }
+        let trusted = connection.trusted_cert.as_deref();
+        let refused = |why| Refusal::Refused { why };
+        // (the bastion leads to the service: the account, SSO or STS, is reached as without one)
+        let (http, account, check) = match &door {
+            None => {
+                let (http, check) = https::client(trusted).map_err(refused)?;
+                (http.clone(), http, check)
+            }
+            Some(door) => {
+                let (http, check) = https::client_by(door.clone(), trusted).map_err(refused)?;
+                (http, https::client(None).map_err(refused)?.0, check)
+            }
+        };
+        let client = hold_remote::runtime().block_on(params.client(&http, &account));
         on_step(steps::READING);
         let mut session = S3Session {
             client,
+            door: door.clone(),
             bucket: params.bucket.clone(),
             listable: std::sync::atomic::AtomicBool::new(true),
             if_match: Mutex::new(None),
@@ -96,11 +129,17 @@ impl RemoteSource for S3 {
                 region: Some(region),
                 ..params
             };
-            session.client = hold_remote::runtime().block_on(params.client(http));
+            session.client = hold_remote::runtime().block_on(params.client(&http, &account));
             proved = hold_remote::runtime().block_on(within(CONNECT_SECONDS, session.prove()));
         }
         match proved {
             Ok(()) => Ok(Arc::new(session)),
+            // what stopped it on the way, in the bastion's words
+            Err(Refusal::Unreachable | Refusal::Refused { .. })
+                if let Some(refusal) = door.as_ref().and_then(|door| door.refused()) =>
+            {
+                Err(refusal)
+            }
             // the certificate refused says why, whatever the request made of it
             Err(refusal) => Err(match check.refused() {
                 Some(bad) => Refusal::Certificate(Box::new(bad)),
@@ -195,10 +234,10 @@ impl Params {
     }
 
     /// The client of these settings: the account read now (a profile's file, its SSO token,
-    /// its `credential_process`), each request signed with it.
-    async fn client(&self, http: aws_smithy_runtime_api::client::http::SharedHttpClient) -> Client {
-        let mut loader =
-            aws_config::defaults(aws_config::BehaviorVersion::latest()).http_client(http);
+    /// its `credential_process`) by `account`, each request signed with it and sent by `http`.
+    async fn client(&self, http: &SharedHttpClient, account: &SharedHttpClient) -> Client {
+        let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest())
+            .http_client(account.clone());
         if let Some(region) = &self.region {
             loader = loader.region(Region::new(region.clone()));
         }
@@ -216,6 +255,7 @@ impl Params {
         }
         let shared = loader.load().await;
         let mut config = aws_sdk_s3::config::Builder::from(&shared)
+            .http_client(http.clone())
             .force_path_style(self.path_style)
             .timeout_config(
                 aws_sdk_s3::config::timeout::TimeoutConfig::builder()
@@ -249,6 +289,8 @@ async fn within<T>(
 /// SDK's pool reuses what it can.
 pub struct S3Session {
     client: Client,
+    /// The bastion all its connections go through; `None`: the connection has none.
+    door: Option<Arc<Door>>,
     bucket: Option<String>,
     /// The account may list its buckets (`ListBuckets` was not refused).
     listable: std::sync::atomic::AtomicBool,
@@ -340,6 +382,12 @@ fn fault<E: ProvideErrorMetadata>(e: &SdkError<E, HttpResponse>) -> RemoteError 
         SdkError::DispatchFailure(d) if d.as_connector_error().is_some_and(|c| account(c)) => {
             RemoteError::Other(ACCOUNT.into())
         }
+        // (a bastion lost may come back, as a network does: only what it said is told)
+        SdkError::DispatchFailure(d)
+            if let Some(why) = d.as_connector_error().and_then(|c| bastion_said(c)) =>
+        {
+            RemoteError::Other(why)
+        }
         SdkError::TimeoutError(_) | SdkError::DispatchFailure(_) => RemoteError::Lost,
         SdkError::ServiceError(s) => {
             let code = s.err().code().unwrap_or_default();
@@ -411,6 +459,12 @@ fn account(e: &(dyn std::error::Error + 'static)) -> bool {
         at = e.source();
     }
     false
+}
+
+/// What the bastion said no with, on the way of a request.
+fn bastion_said(e: &(dyn std::error::Error + 'static)) -> Option<String> {
+    let refusal = https::blocked(e).filter(|refusal| !bastion::passing(refusal))?;
+    Some(session::way_refused(refusal))
 }
 
 /// The account gave no keys (review M7 of PR 10), where the profile is not known; at the
@@ -930,7 +984,13 @@ impl Session for S3Session {
     }
 
     fn health(&self) -> Health {
-        Health::Open
+        match &self.door {
+            // (« Reconnecter » asks what the bastion wants now)
+            Some(door) if door.is_shut() => Health::Lost {
+                tries: session::LOST_TRIES,
+            },
+            _ => Health::Open,
+        }
     }
 
     // (a listing gives when each object was sent, never its metadata)
@@ -1984,32 +2044,6 @@ fn kept_object(marker: &str, size: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_bastion_is_refused_before_any_request() {
-        use hold_core::remote::{ConnectionId, Hop, RemoteKind};
-        let bucket = Connection::new(ConnectionId::Typed(1), "aws-perso", RemoteKind::S3);
-        let hop = Hop {
-            id: None,
-            name: "Bastion prod".into(),
-            host: "bastion.exemple.fr".into(),
-            port: 22,
-            user: "alice".into(),
-            auth: hold_core::remote::connection::SftpAuth::Agent,
-            key: String::new(),
-            remember: false,
-        };
-        let access = Access {
-            hop: Some(hold_engine::remote::HopAccess {
-                hop: &hop,
-                secret: None,
-                trust: None,
-            }),
-            ..Access::direct(&bucket, None, None)
-        };
-        let refused = S3.connect(&access, &mut |_| panic!("a step")).err();
-        assert!(matches!(refused, Some(Refusal::Refused { .. })));
-    }
 
     #[test]
     fn an_account_without_keys_is_not_a_server_that_does_not_answer() {

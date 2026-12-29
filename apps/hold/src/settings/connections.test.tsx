@@ -1308,7 +1308,7 @@ test("an FTP connection (mockup scene ftp): Adresse and its hint, Chiffrement, A
     expect(screen.getByRole("radio", { name: "Passif" }).getAttribute("aria-checked")).toBe("true");
     // the two cards of the spec's table: the server, then how to sign in
     const labels = [...document.querySelectorAll(".hold-conn-label")].map((l) => l.textContent);
-    expect(labels).toEqual(["Nom", "Adresse", "Chiffrement", "Mode", "Dossier", "", "Mot de passe", ""]);
+    expect(labels).toEqual(["Nom", "Adresse", "Chiffrement", "Bastion", "Proxy", "Mode", "Dossier", "", "Mot de passe", ""]);
     // nothing changed: « Appliquer » greyed
     expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("radio", { name: "Actif" }));
@@ -1459,7 +1459,7 @@ test("a new FTP connection (design-ux, c): the example, FTPS explicite and Passi
   expect(screen.getByRole("checkbox", { name: "Anonyme" }).getAttribute("aria-checked")).toBe("false");
   expect(screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked")).toBe("true");
   const labels = [...document.querySelectorAll(".hold-conn-label")].map((l) => l.textContent);
-  expect(labels).toEqual(["Nom", "Adresse", "Chiffrement", "Mode", "Dossier", "", "Mot de passe", ""]);
+  expect(labels).toEqual(["Nom", "Adresse", "Chiffrement", "Bastion", "Proxy", "Mode", "Dossier", "", "Mot de passe", ""]);
   fireEvent.change(address, { target: { value: "ftps://moi@ftp.exemple.fr/www" } });
   expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "ftp.exemple.fr");
   // no port typed: implicit FTPS adds none (rule 5)
@@ -1813,8 +1813,8 @@ test("each kind's page: its fields in the cards « Serveur » and « Identificat
   forms.k4 = { ...base, id: "k4", name: "k", kind: "smb", share: "\\\\nas\\photos", account: "other", user: "alice", letter: null };
   const expected: [string, string[], string[]][] = [
     ["k1", ["Nom", "Adresse", "Bastion", "Dossier"], ["Authentification", "Mot de passe", "Empreinte de l’hôte"]],
-    ["k2", ["Nom", "Adresse", "Chiffrement", "Mode", "Dossier"], ["Mot de passe"]],
-    ["k3", ["Nom", "Adresse", "Service", "Point d’accès", "Région", "Dossier"], ["Accès", "Clé d’accès", "Clé secrète"]],
+    ["k2", ["Nom", "Adresse", "Chiffrement", "Bastion", "Proxy", "Mode", "Dossier"], ["Mot de passe"]],
+    ["k3", ["Nom", "Adresse", "Service", "Point d’accès", "Région", "Bastion", "Dossier"], ["Accès", "Clé d’accès", "Clé secrète"]],
     ["k4", ["Nom", "Adresse", "Lettre de lecteur", "Dossier"], ["Compte", "Utilisateur", "Mot de passe"]],
   ];
   try {

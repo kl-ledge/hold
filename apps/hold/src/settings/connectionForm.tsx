@@ -138,7 +138,7 @@ export function ConnectionForm({
   onRemove,
 }: {
   draft: Draft;
-  /** The line of « Bastion », an SFTP connection's only. */
+  /** The line of « Bastion », every kind's but SMB's. */
   via: ReactNode;
   isNew: boolean;
   groups: readonly string[];
@@ -309,9 +309,9 @@ export function ConnectionForm({
       ) : draft.kind === "sftp" ? (
         <SftpFields {...shared} draft={draft} via={via} savedFor={sftpSaved} />
       ) : draft.kind === "ftp" ? (
-        <FtpFields {...shared} draft={draft} savedAccount={savedAccount} />
+        <FtpFields {...shared} draft={draft} via={via} savedAccount={savedAccount} />
       ) : draft.kind === "s3" ? (
-        <S3Fields {...shared} draft={draft} saved={savedS3} componentLine={s3Line} />
+        <S3Fields {...shared} draft={draft} via={via} saved={savedS3} componentLine={s3Line} />
       ) : (
         <FormCard title="Serveur">
           {nameRow}
@@ -345,13 +345,17 @@ const S3_HINT = "Une adresse s3:// collée remplit le bucket et la région.";
 const S3_ENDPOINT_HINT = "L’adresse que donne le fournisseur (MinIO, Wasabi, Scaleway, R2…).";
 /** Under « Profil » (mockup `Reglages.dc.html`, scene nouvelle). */
 const S3_PROFILE_HINT = "Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses clés.";
+/** Under « Mode » when the way lets only the passive one through. */
+const FTP_PASSIVE_ONLY = "Avec un bastion ou un proxy, seul le mode passif est possible.";
+/** Under « Proxy », « Celui du PC » chosen. */
+const FTP_PROXY_HINT = "Celui de HTTPS_PROXY, sauf pour les hôtes de NO_PROXY. Il doit aussi laisser passer les ports des transferts.";
 
 /**
  * An S3 connection's cards (mockup `Reglages.dc.html`, scene nouvelle; the compatible service's and the keys' lines as in
  * `Distant.dc.html`, scenes nouvelle-s3 and nouvelle-s3-compatible, asked of design-ux). « Serveur »: Adresse (its
- * bucket), Service, Point d’accès and the path style for a compatible one, Région. « Identification »: Accès, then Profil or
+ * bucket), Service, Point d’accès and the path style for a compatible one, Région, « Bastion ». « Identification »: Accès, then Profil or
  * Clé d’accès, Clé secrète and « Retenir … ». The secret key is never in the form: typed, it goes as the password (dev-back2's contract).
- * @param props - `KindProps`, `saved` (the connection as saved), `componentLine` (Rust's line when hold-s3 does not
+ * @param props - `KindProps`, `via` (the line of « Bastion »), `saved` (the connection as saved), `componentLine` (Rust's line when hold-s3 does not
  * answer).
  * @returns The two cards.
  */
@@ -359,6 +363,7 @@ function S3Fields({
   nameRow,
   folderRow,
   draft,
+  via,
   saved,
   componentLine,
   isNew,
@@ -367,7 +372,7 @@ function S3Fields({
   refusal,
   onSet,
   onPassword,
-}: KindProps & { saved: Draft | null; componentLine: string | null }) {
+}: KindProps & { via: ReactNode; saved: Draft | null; componentLine: string | null }) {
   const text = (k: string) => (typeof draft[k] === "string" ? (draft[k] as string) : "");
   const compatible = draft.service === "compatible";
   const keys = draft.access === "keys";
@@ -525,6 +530,7 @@ function S3Fields({
             />
           </FormRow>
         )}
+        {via}
         {folderRow}
       </FormCard>
       <FormCard title="Identification">
@@ -675,17 +681,19 @@ function ftpWithUser(address: string, user: string): string {
 
 /**
  * An FTP connection's cards (mockup `Reglages.dc.html`, scene ftp; ftps-implicite-port; design-ux
- * qitem-20261228102207-5097d8e6). « Serveur »: Adresse, Chiffrement and its hint or warning, Mode. « Identification »:
+ * qitem-20261228102207-5097d8e6). « Serveur »: Adresse, Chiffrement and its hint or warning, « Bastion », Proxy
+ * and Mode, passive alone with either. « Identification »:
  * « Anonyme », Mot de passe and « Retenir … ». The address and « Chiffrement » follow each other (`ftp://` ↔ « Aucun : FTP simple »); the port shown follows the
  * encryption (21 ↔ 990) until it is changed by hand (rules 1, 2 and 4); « Anonyme » takes the user out of the address and
  * gives it back.
- * @param props - `KindProps`, `savedAccount` (its account as saved).
+ * @param props - `KindProps`, `via` (the line of « Bastion »), `savedAccount` (its account as saved).
  * @returns The two cards.
  */
 function FtpFields({
   nameRow,
   folderRow,
   draft,
+  via,
   savedAccount,
   isNew,
   password,
@@ -693,16 +701,18 @@ function FtpFields({
   refusal,
   onSet,
   onPassword,
-}: KindProps & { savedAccount: string | null }) {
+}: KindProps & { via: ReactNode; savedAccount: string | null }) {
   const addressRef = useRef<HTMLInputElement>(null);
   const address = typeof draft.address === "string" ? draft.address : "";
   const tls = ftpTls(draft);
   const anonymous = draft.anonymous === true;
   const wanted = draft.portWanted === true;
+  const bastion = typeof draft.bastion === "string";
+  const proxy = draft.proxy === true;
   // the account an address signs in as: its user (none when anonymous), host, and the port it uses
   const accountOf = (a: string, t: FtpTls, anon: boolean) => {
     const { host, user, port } = ftpParse(a);
-    return ftpAccountOf({ host, user, port, tls: t, anonymous: anon });
+    return ftpAccountOf({ host, user, port, tls: t, anonymous: anon, bastion: draft.bastion });
   };
   const isSaved = (a: string, t: FtpTls, anon: boolean) => savedAccount !== null && !anon && accountOf(a, t, anon) === savedAccount;
   // dots while Hold keeps a password for the account as saved (Rust's `keeps`, as SFTP's): another one, none
@@ -783,7 +793,23 @@ function FtpFields({
             onPick={(t) => onTls(t)}
           />
         </FormRow>
-        <FormRow label="Mode">
+        {via}
+        {/* (a bastion chosen is the way: the proxy is not asked) */}
+        {!bastion && (
+          <FormRow label="Proxy" hint={proxy ? FTP_PROXY_HINT : undefined}>
+            <Segmented
+              label="Proxy"
+              options={[
+                ["none", "Aucun"],
+                ["pc", "Celui du PC"],
+              ]}
+              value={proxy ? "pc" : "none"}
+              disabled={locked}
+              onPick={(p) => onSet(p === "pc" ? { proxy: true, passive: true } : { proxy: undefined })}
+            />
+          </FormRow>
+        )}
+        <FormRow label="Mode" hint={bastion || proxy ? FTP_PASSIVE_ONLY : undefined}>
           <Segmented
             label="Mode"
             options={[
@@ -791,7 +817,7 @@ function FtpFields({
               ["active", "Actif"],
             ]}
             value={draft.passive === false ? "active" : "passive"}
-            disabled={locked}
+            disabled={locked || ((bastion || proxy) && draft.passive !== false)}
             onPick={(m) => onSet({ passive: m === "passive" })}
           />
         </FormRow>

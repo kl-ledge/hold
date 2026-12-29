@@ -152,15 +152,31 @@ export function ftpRewrite(address: string, scheme: "ftp" | "ftps", port?: numbe
 
 /**
  * The account an FTP connection's kept password is for: its user (none when anonymous), host without case and port
- * used, as Rust's server (`ftp://user@host:port`): another one, and Rust forgets it at « Appliquer ».
- * @param parts - `host`, `user`, `port`, `tls`, `anonymous`.
- * @returns `user@host:port`.
+ * used, as Rust's server (`ftp://user@host:port`), and the bastion on its way: another one, and Rust forgets it at
+ * « Appliquer ».
+ * @param parts - `host`, `user`, `port`, `tls`, `anonymous`, `bastion`.
+ * @returns `user@host:port`, and the bastion's id.
  */
 export function ftpAccountOf(parts: Draft): string {
   const user = parts.anonymous === true || typeof parts.user !== "string" ? "" : parts.user;
   const host = typeof parts.host === "string" ? parts.host.toLowerCase() : "";
   const port = typeof parts.port === "number" && parts.port > 0 ? parts.port : ftpDefaultPort(ftpTls(parts));
-  return `${user}@${host}:${port}`;
+  return `${user}@${host}:${port} ${typeof parts.bastion === "string" ? parts.bastion : ""}`;
+}
+
+/**
+ * An FTP form's change of bastion: passive with one, and « Retenir… » off for another way than the one saved, on again
+ * back to it (as `sftpMoved`).
+ * @param d - The form before.
+ * @param saved - `ftpAccountOf` of the connection as saved, `null` for a new one.
+ * @param bastion - The bastion's id; none for no bastion.
+ * @returns The change.
+ */
+export function ftpMoved(d: Draft, saved: string | null, bastion: string | undefined): Draft {
+  const patch: Draft = bastion === undefined ? { bastion } : { bastion, passive: true };
+  if (saved === null || d.anonymous === true || !sftpKeepsOne(d)) return patch;
+  const isSaved = (by: unknown) => ftpAccountOf({ ...ftpParse(String(d.address ?? "")), tls: d.tls, bastion: by }) === saved;
+  return isSaved(d.bastion) === isSaved(bastion) ? patch : { ...patch, remember: isSaved(bastion) };
 }
 
 /**
@@ -371,6 +387,7 @@ export function sent(d: Draft): Draft {
   delete rest.hostKey;
   delete rest.keeps;
   if (rest.bastion === undefined) delete rest.bastion; // (« Aucun bastion » writes none)
+  if (rest.proxy === undefined) delete rest.proxy;
   if (rest.kind === "ftp") return ftpSent(rest);
   // an S3 address goes back as its bucket (empty: all the account's)
   if (rest.kind === "s3" && typeof rest.address === "string") {

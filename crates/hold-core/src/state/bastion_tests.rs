@@ -771,8 +771,8 @@ fn the_route_of_a_draft() {
         "as the view reads it"
     );
     // a kind that goes through none
-    let ftp = connection_draft(&json!({ "kind": "ftp", "host": "labo", "bastion": "b7" }));
-    assert_eq!(core.connection_route(&ftp.unwrap()), none());
+    let smb = connection_draft(&json!({ "kind": "smb", "share": r"\\labo\x", "bastion": "b7" }));
+    assert_eq!(core.connection_route(&smb.unwrap()), none());
 }
 
 #[test]

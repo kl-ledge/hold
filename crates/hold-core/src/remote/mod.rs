@@ -39,5 +39,5 @@ pub use location::RemoteLocation;
 pub use proxy_command::ProxyCommand;
 pub use route::{Hop, jump_of, program_to, route};
 pub use secret::{MemoryStore, Secret, SecretSlot, SecretStore, StoreError};
-pub use session::{Dates, Health, LOST_TRIES, Refusal, SessionState};
+pub use session::{Dates, Health, LOST_TRIES, ProxyFault, Refusal, SessionState};
 pub use windows::{MemoryUses, ServerUse, WindowsUses};

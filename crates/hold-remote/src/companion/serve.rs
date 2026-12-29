@@ -10,10 +10,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hold_core::remote::{Connection, ConnectionId, Refusal, Secret};
-use hold_engine::remote::{Access, RemoteError, RemoteSource, Session};
+use hold_engine::remote::{Access, HopAccess, RemoteError, RemoteSource, Session};
 use serde_json::Value;
 
-use super::wire::{self, Body, CHUNK, VERSION, WINDOW, WireError, WireListError, WireTag};
+use super::wire::{self, Body, CHUNK, VERSION, WINDOW, WireError, WireHop, WireListError, WireTag};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -136,9 +136,18 @@ fn answer(shared: &Shared, id: u64, body: Body, follows: &Receiver<Follow>) -> B
         connection_id,
         secret,
         trust,
+        hop,
     } = body
     {
-        return connect(shared, connection, &connection_id, secret, trust, &flow);
+        return connect(
+            shared,
+            connection,
+            &connection_id,
+            secret,
+            trust,
+            hop.as_deref(),
+            &flow,
+        );
     }
     let session_id = match &body {
         Body::List { session, .. }
@@ -359,6 +368,7 @@ fn connect(
     id: &str,
     secret: Option<Secret>,
     trust: Option<String>,
+    hop: Option<&WireHop>,
     flow: &Flow<'_>,
 ) -> Body {
     let Some(connection) = read_connection(connection, id) else {
@@ -369,7 +379,15 @@ fn connect(
         };
     };
     let request = flow.id;
-    let access = Access::direct(&connection, secret.as_ref(), trust.as_deref());
+    let bastion = hop.map(WireHop::hop);
+    let access = Access {
+        hop: hop.zip(bastion.as_ref()).map(|(wire, hop)| HopAccess {
+            hop,
+            secret: wire.secret.as_ref(),
+            trust: wire.trust.as_deref(),
+        }),
+        ..Access::direct(&connection, secret.as_ref(), trust.as_deref())
+    };
     let opened = shared.source.connect(&access, &mut |step| {
         let _ = shared.send(
             request,

@@ -419,6 +419,8 @@ test("a connection or a bastion a program reaches says which; a line that does n
   const unread = "Le ProxyCommand de tube dans ~/.ssh/config n'est pas lisible.";
   rust.reached = ({ address }) =>
     address === "b-prod" ? { ...straight, program: "connect.exe" } : address === "tube" ? { ...straight, line: unread } : straight;
+  await goBack();
+  await toBastions();
   await openAdd();
   const box = within(screen.getByRole("dialog"));
   const address = box.getByRole("textbox", { name: "Adresse" });
@@ -433,13 +435,68 @@ test("a connection or a bastion a program reaches says which; a line that does n
   expect(await typed("alice@bastion.exemple.fr")).toContain("Un nom de ~/.ssh/config marche aussi.");
 });
 
-test("no « Bastion » for SMB, FTP nor S3", async () => {
+test("no « Bastion » for SMB", async () => {
   await shown();
   expect(field()).toBeTruthy();
-  for (const name of ["nas", "ftp", "photos"]) {
+  for (const name of ["nas"]) {
     await other(name);
     expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", name);
     expect(screen.queryByRole("combobox", { name: "Bastion" })).toBeNull();
+  }
+});
+
+test("S3: the bastion chosen is sent, no word of the terminal, and the secret key stays kept", async () => {
+  const before = forms.c6!;
+  forms.c6 = { ...before, access: "keys", accessKeyId: "EXEMPLE", keeps: { secretKey: true, password: false, passphrase: false } };
+  try {
+    await shown();
+    await other("photos");
+    const kept = () => [
+      screen.getByLabelText<HTMLInputElement>("Clé secrète").placeholder,
+      screen.getByRole("checkbox", { name: /Retenir la clé secrète/ }).getAttribute("aria-checked"),
+    ];
+    const dots = kept();
+    expect(dots).toEqual(["••••••••••", "true"]);
+    await pick(1);
+    expect(hint()!.textContent).toBe("Hold passe par alice@bastion.exemple.fr, puis ouvre le serveur.");
+    expect(kept()).toEqual(dots);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ kind: "s3", bastion: "b1", remember: true });
+  } finally {
+    forms.c6 = before;
+  }
+});
+
+test("FTP: a bastion or the PC's proxy, passive alone with either, and the password kept for the way as saved", async () => {
+  const before = forms.c5!;
+  forms.c5 = { ...before, passive: false, keeps: { password: true, passphrase: false, secretKey: false } };
+  try {
+    await shown();
+    await other("ftp");
+    const mode = (name: string) => screen.getByRole<HTMLButtonElement>("radio", { name });
+    const state = () => [mode("Passif").getAttribute("aria-checked"), mode("Actif").disabled];
+    const retained = () => screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked");
+    expect([state(), retained()]).toEqual([["false", false], "true"]);
+    await pick(1);
+    expect([state(), retained()]).toEqual([["true", true], "false"]);
+    expect(screen.queryByRole("radio", { name: "Celui du PC" })).toBeNull();
+    await pick(0);
+    expect([state(), retained()]).toEqual([["true", false], "true"]);
+    await click(mode("Celui du PC"));
+    // (by the proxy: not directly)
+    expect([field().placeholder, hint()]).toEqual(["Aucun bastion", null]);
+    expect([state(), retained()]).toEqual([["true", true], "true"]);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ proxy: true, passive: true });
+    expect(last("connectionApply")![2]).not.toHaveProperty("bastion");
+    await click(screen.getAllByRole("radio", { name: "Aucun" }).at(-1)!);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).not.toHaveProperty("proxy");
+    await pick(1);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ kind: "ftp", bastion: "b1", passive: true, remember: false });
+  } finally {
+    forms.c5 = before;
   }
 });
 
@@ -647,7 +704,7 @@ test("a form that comes back as another kind has no field: its text holds nothin
   // (settings.json changed by hand while « Créer » was asked: the new connection's page reads its form again)
   let answer: () => void = () => {};
   rust.connectionCreate = () =>
-    new Promise((resolve) => (answer = () => resolve({ id: "c5", line: "Créé.", refusals: [], gone: false } as unknown as FormAnswer)));
+    new Promise((resolve) => (answer = () => resolve({ id: "c4", line: "Créé.", refusals: [], gone: false } as unknown as FormAnswer)));
   await shown();
   await goBack();
   await click(button("Nouvelle connexion"));
@@ -658,7 +715,7 @@ test("a form that comes back as another kind has no field: its text holds nothin
   await act(async () => answer());
   expect(screen.queryByRole("combobox", { name: "Bastion" })).toBeNull();
   await click(button("Tester"));
-  expect(last("connectionTest")![1]).toMatchObject({ kind: "ftp" });
+  expect(last("connectionTest")![1]).toMatchObject({ kind: "smb" });
 });
 
 test("typed while « Créer » is answered, the text stays on the page of the connection created", async () => {

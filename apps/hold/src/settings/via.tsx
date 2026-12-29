@@ -8,7 +8,7 @@ import { BastionIcon, FormRow, Mono } from "./formParts";
 const GONE = "Bastion introuvable";
 /** The choice of no bastion. */
 const DIRECT = "Aucun, connexion directe";
-/** The same while a program of `~/.ssh/config` reaches the server: not directly. */
+/** The same while a program of `~/.ssh/config` or the PC's proxy reaches the server: not directly. */
 const NO_BASTION = "Aucun bastion";
 /** The same while `~/.ssh/config` names one, before its address. */
 const CONFIG = "Selon ~/.ssh/config";
@@ -51,7 +51,7 @@ export interface Route {
 }
 
 /**
- * The way an SFTP connection's form goes: asked as the form opens, then 300 ms after its address or its bastion changed.
+ * The way a connection's form goes: asked as the form opens, then 300 ms after its address or its bastion changed.
  * An answer for an older form is ignored.
  * @param form - The form as sent; `null` while there is none, or for another kind.
  * @param listed - Its bastion is in the snapshot's list: asked again when that changes.
@@ -144,16 +144,17 @@ const LineIcon = ({ d }: { d: string }) => (
 );
 
 /**
- * « Bastion » (spec « Bastion »; mockup `reglages-connexions`, #A.3.p): the bastion an SFTP connection goes through, picked
+ * « Bastion » (spec « Bastion »; mockup `reglages-connexions`, #A.3.p): the bastion a connection goes through, picked
  * by its name or its address, or made from an address typed. A text that is no choice yet is `waiting`; left there, it is
  * chosen when it is exactly a bastion, else it stays, refused. While Rust makes a bastion the text does not move, so it
  * waits until the answer; an answer that comes once the field is gone is for nobody.
- * @param props - `value`, the bastion chosen (`null` for none); `route`, the way as Rust says it; `bastions`; `locked`;
+ * @param props - `value`, the bastion chosen (`null` for none); `proxied`, the PC's proxy is the way without one; `route`, the way as Rust says it; `bastions`; `locked`;
  * `waiting`, `onWaiting`, `focusRef` and `onPick`, below.
  * @returns The line of the form.
  */
 export function BastionField({
   value,
+  proxied = false,
   route,
   bastions,
   locked,
@@ -163,6 +164,7 @@ export function BastionField({
   onPick,
 }: {
   value: string | null;
+  proxied?: boolean;
   route: Route | null;
   bastions: readonly BastionView[];
   locked: boolean;
@@ -197,7 +199,7 @@ export function BastionField({
   const gone = value !== null && address === null;
   const shown = value === null ? "" : (chosen?.name ?? address ?? GONE);
   const jump = route?.jump ?? null;
-  const none = route?.view.program && route.bastion === null ? NO_BASTION : DIRECT;
+  const none = proxied || (route?.view.program && route.bastion === null) ? NO_BASTION : DIRECT;
 
   const choose = (id: string | null) => {
     setLeft(false);
@@ -285,7 +287,7 @@ export function BastionField({
       </>
     ) : route?.view.program && route.bastion === null ? (
       <ByProgram program={route.view.program} />
-    ) : (
+    ) : proxied ? undefined : (
       NONE_HINT
     ));
   return (

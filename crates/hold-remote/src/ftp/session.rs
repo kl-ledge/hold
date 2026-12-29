@@ -32,7 +32,8 @@ use suppaftp::{FtpError, FtpResult, Status};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use super::listing::{self, Item};
-use super::{ASK_SECONDS, Control, Features, Params, Stream, code, open_within, says};
+use super::way::{Way, said_no};
+use super::{ASK_SECONDS, Control, Features, Params, Stream, code, open_new, open_within, says};
 use crate::sftp::{join, on_server, safe_name};
 
 /// How long a session may stay unused before it closes (spec, **(R)**).
@@ -88,6 +89,8 @@ struct Link {
     features: Features,
     /// The user's home folder on the server.
     home: String,
+    /// The way both go by.
+    way: Way,
 }
 
 /// The requests waiting for an answer.
@@ -131,6 +134,7 @@ impl Link {
             single: Mutex::new(false),
             features: control.features,
             home: control.home,
+            way: control.way,
         }
     }
 }
@@ -201,7 +205,7 @@ async fn try_again(inner: Weak<Inner>) {
         let Some(strong) = inner.upgrade() else {
             return;
         };
-        if let Ok(control) = open_within(&strong.params, &mut |_: &str| {}).await {
+        if let Ok(control) = open_new(&strong.params, None, &mut |_: &str| {}).await {
             *lock(&strong.link) = Some(Arc::new(Link::new(control)));
             *lock(&strong.lost) = None;
             return;
@@ -228,7 +232,7 @@ impl Inner {
         if let Some(link) = lock(&self.link).clone() {
             return Ok(link);
         }
-        match crate::runtime().block_on(open_within(&self.params, &mut |_: &str| {})) {
+        match crate::runtime().block_on(open_new(&self.params, None, &mut |_: &str| {})) {
             Ok(control) => {
                 let link = Arc::new(Link::new(control));
                 *lock(&self.link) = Some(link.clone());
@@ -271,6 +275,10 @@ impl Inner {
 
     /// What an operation's failure is; a lost connection is tried again.
     fn fault(self: &Arc<Self>, e: &FtpError) -> RemoteError {
+        // (the way refused this transfer only: the session goes on)
+        if let Some(why) = said_no(e) {
+            return RemoteError::Other(why);
+        }
         match e {
             FtpError::ConnectionError(_) => {
                 self.lose();
@@ -293,7 +301,7 @@ impl Inner {
     async fn carrier<'a>(&self, link: &'a Link) -> Carrier<'a> {
         let mut own = link.transfer.lock().await;
         if own.is_none() && !*lock(&link.single) {
-            match open_within(&self.params, &mut |_: &str| {}).await {
+            match open_within(&self.params, &link.way, false, &mut |_: &str| {}).await {
                 Ok(control) => *own = Some(control.stream),
                 Err(_) => *lock(&link.single) = true,
             }
@@ -756,6 +764,7 @@ impl Session for FtpSession {
                 Err(Fault::Opening(e)) => {
                     return Err(match inner.fault(&e) {
                         RemoteError::Lost => ListError::ServerSilent,
+                        _ if said_no(&e).is_some() => ListError::ServerSilent,
                         _ => match inner.stat_on(&mut ftp, link.features, &dir).await {
                             Ok(None) => ListError::NotFound,
                             Ok(Some(s)) if !s.dir => ListError::NotADirectory,
