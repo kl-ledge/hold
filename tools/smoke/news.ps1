@@ -109,11 +109,18 @@ function Test-News([string]$Exe, [string]$Repo, [string]$Work, $FirstSettings) {
                     $v.video -and $v.to -gt $v.from
                 })
         }
-        catch { throw "$_ ($(Get-NewsWhy))" }
+        catch {
+            $stuck = $_
+            # (before Get-NewsWhy, which plays the clip or loads the page again)
+            try { Save-Shot 'news-stuck' } catch { Write-Host "no picture: $_" }
+            throw "$stuck ($(Get-NewsWhy))"
+        }
         Save-Shot 'news-playing'
         $shown = @((Get-State).whatsNew.open.notes.version)
         Assert-That ("$shown" -eq "$wanted") "the notes shown are those of « $shown », not of $wanted alone"
-        Assert-That ($null -eq (Get-LastSeen $newsFile)) 'the news are kept as seen before the page is closed'
+        # (read first: Get-LastSeen says $null too of a file it cannot read, as one Hold is replacing)
+        $settings = Wait-Until 'the settings file reads and parses' 5 { try { Read-File $newsFile | ConvertFrom-Json } catch { $null } }
+        Assert-That ($null -eq $settings.lastSeenVersion) 'the news are kept as seen before the page is closed'
 
         Send-Keys 'Escape'
         [void](Wait-Until 'Escape closes the page' 5 { -not (Test-NewsPage) -and $null -eq (Get-State).whatsNew.open })

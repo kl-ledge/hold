@@ -31,7 +31,7 @@ After an update, Hold shows one short clip for each new feature. A feature a per
 - A clip is 864 × 540, 45 s and 3 MiB at most, with no sound, as short as it can be.
 - Invented data only, in every picture: see « Anonymize everything » in [AGENTS.md](AGENTS.md).
 - Captions are French, in the « vous » form.
-- Three version folders at most: a fourth one removes the oldest.
+- Three version folders at most: when you add a fourth, remove the oldest.
 - If the version to release changes, rename the folder and the `version` of its `notes.json`.
 
 ## Releasing

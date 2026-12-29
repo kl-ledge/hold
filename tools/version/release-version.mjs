@@ -40,7 +40,7 @@ function newsProblem(root, next, subjects) {
   const path = `${WHATS_NEW}/${next}`;
   if (existsSync(join(root, path))) {
     const problems = checkFolder(join(root, path));
-    return problems.length ? `${path} is not ready:\n  ${problems.join("\n  ")}` : undefined;
+    return problems.length ? `${path} is not ready:\n  ${problems.join("\n  ")}\nFix them, or pass --no-notes.` : undefined;
   }
   if (!subjects.some((subject) => FEATURE.test(subject))) return undefined;
   return `${next} has new features but no ${path}.\nFilm their clips there (CONTRIBUTING.md), or pass --no-notes if nobody will see the feature.`;

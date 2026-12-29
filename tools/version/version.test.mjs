@@ -348,7 +348,7 @@ test("a final release whose news are not whole is refused, the problem named", (
     addNews(repo, ["demo.webp"]);
     const r = capture(repo.dir, ["99.0.0"]);
     assert.equal(r.code, 1, subject);
-    assert.equal(r.err, `release-version: ${NEWS} is not ready:\n  99.0.0/demo.webp is missing`);
+    assert.equal(r.err, `release-version: ${NEWS} is not ready:\n  99.0.0/demo.webp is missing\nFix them, or pass --no-notes.`);
     assert.equal(repo.g("status", "--porcelain").trim(), "", subject);
     assert.equal(capture(repo.dir, ["99.0.0", "--no-notes"]).code, 0, subject);
   }
@@ -367,7 +367,7 @@ test("no news are asked of fixes, nor of the word feat elsewhere", (t) => {
 });
 
 test("a feature already in a final release asks for nothing", (t) => {
-  const { dir, g } = released(t, "fix: a");
+  const { dir, g } = released(t, "feat: a");
   g("tag", "-a", "v0.0.2", "-m", "tag");
   g("commit", "-q", "--allow-empty", "-m", "fix: b");
   const r = capture(dir, ["99.0.0"]);
@@ -379,6 +379,14 @@ test("a pre-release is never held back", (t) => {
   addNews(repo, ["demo.webm"]);
   const r = capture(repo.dir, ["99.0.0-rc.1"]);
   assert.equal(r.code, 0, r.err);
+});
+
+test("an unknown option after a version is refused and writes nothing", (t) => {
+  const { dir, g } = released(t, "fix: a");
+  const r = capture(dir, ["99.0.0", "--force"]);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /usage: pnpm release-version <x\.y\.z> \[--no-notes\] \| --check/);
+  assert.equal(g("status", "--porcelain").trim(), "");
 });
 
 test("--no-notes goes with a version, and after it", (t) => {
