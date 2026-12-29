@@ -2,7 +2,9 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## 0.11.1 - 2026-12-29
+## 0.11.2 - 2026-12-29
+
+0.11.1 was tagged but never published: this version is the first with what follows.
 
 S3 connections open behind a company's proxy.
 
