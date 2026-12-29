@@ -19,6 +19,8 @@
 //! The engine's sequences (temporary names, aside, journal, restart) are tested against the
 //! double in memory (`hold-engine`); these check that a real server gives what they rest on.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -28,11 +30,11 @@ use std::time::{Duration, Instant};
 
 use hold_core::entry::EntryKind;
 use hold_core::remote::certificate::{BadCertificate, CertReason};
-use hold_core::remote::connection::FtpTls;
+use hold_core::remote::connection::{FtpTls, SftpAuth};
 use hold_core::remote::{
-    Connection, ConnectionId, ConnectionSettings, Health, Refusal, RemoteKind, Secret,
+    Connection, ConnectionId, ConnectionSettings, Health, Hop, Refusal, RemoteKind, Secret,
 };
-use hold_engine::remote::{Access, RemoteError, RemoteSource, Session};
+use hold_engine::remote::{Access, HopAccess, RemoteError, RemoteSource, Session};
 use hold_remote::ftp::Ftp;
 
 /// proftpd of compose.yaml.
@@ -956,4 +958,70 @@ fn without_rest_a_reading_from_an_offset_gives_the_rest() {
     s.read(&path, 4, &mut rest, &|| false).unwrap();
     // never the start again (the preview reads its first bytes, then from there)
     assert_eq!(rest, b"456789");
+}
+
+/// The four servers by the names only the bastion of compose.yaml resolves: listings and files,
+/// in the clear and encrypted, whole both ways.
+#[test]
+#[ignore = "needs tools/remote-test/up.sh and HOLD_REMOTE_TESTS=1"]
+fn servers_behind_a_bastion_take_files_whole_both_ways() {
+    common::home();
+    let hop = Hop {
+        id: None,
+        name: "Bastion prod".into(),
+        host: "127.0.0.1".into(),
+        port: 2224,
+        user: "rebond".into(),
+        auth: SftpAuth::Key,
+        key: keys().join("cle").to_string_lossy().into_owned(),
+        remember: false,
+    };
+    let secret = password();
+    let connect = |c: &Connection, trust: Option<&str>| {
+        let access = Access {
+            hop: Some(HopAccess {
+                hop: &hop,
+                secret: None,
+                trust,
+            }),
+            ..Access::direct(c, Some(&secret), None)
+        };
+        Ftp.connect(&access, &mut |_| {})
+    };
+    let mut key = None;
+    for (host, port, tls) in [
+        ("ftp-proftpd", 21, FtpTls::None),
+        ("ftp-vsftpd", 21, FtpTls::None),
+        ("ftps-proftpd", 21, FtpTls::Explicit),
+        ("ftps-vsftpd", 990, FtpTls::Implicit),
+    ] {
+        let mut c = connection(host, port, "mdp", tls, true);
+        c.bastion = Some("b1".into());
+        if key.is_none() {
+            key = match connect(&c, None).err() {
+                Some(Refusal::AtBastion { refusal, .. }) => match *refusal {
+                    Refusal::UnknownHost { key, .. } => Some(key),
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            };
+        }
+        let s = match connect(&c, key.as_deref()) {
+            Err(Refusal::Certificate(bad)) => {
+                c.trusted_cert = Some(bad.fingerprint.clone());
+                connect(&c, None)
+            }
+            opened => opened,
+        }
+        .unwrap_or_else(|e| panic!("{host}: {e:?}"));
+        let dir = folder(s.as_ref(), "rebond");
+        for n in [0u32, 1, 65_536, 20_000_000] {
+            let data: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();
+            let path = format!("{dir}/{n}.bin");
+            assert_eq!(put(s.as_ref(), &path, &data), Ok(n.into()), "{host}");
+            assert!(get(s.as_ref(), &path) == data, "{host} {n}");
+        }
+        let n = s.list(&dir, 1000, &|| false, &mut |_| {});
+        assert_eq!(n, Ok(4), "{host}");
+    }
 }

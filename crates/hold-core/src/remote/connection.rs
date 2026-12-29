@@ -951,6 +951,21 @@ mod tests {
     }
 
     #[test]
+    fn ftps_proxy_is_written_only_when_chosen() {
+        let mut c = Connection::new(ConnectionId::Saved(1), "x", RemoteKind::Ftp);
+        assert!(
+            c.write().get("proxy").is_none(),
+            "a file of before stays as it was"
+        );
+        if let ConnectionSettings::Ftp { proxy, .. } = &mut c.settings {
+            *proxy = true;
+        }
+        let written = c.write();
+        assert_eq!(written["proxy"], serde_json::json!(true));
+        assert_eq!(Connection::read(&written), Some(c));
+    }
+
+    #[test]
     fn a_server_too_long_for_windows_is_kept_as_a_fingerprint() {
         let short = s3_at("https://minio.local:9000");
         assert!(short.server().contains("minio.local:9000"), "short: as is");

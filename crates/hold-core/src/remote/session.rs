@@ -981,6 +981,44 @@ mod tests {
     }
 
     #[test]
+    fn a_proxy_that_gives_no_tunnel_is_named_with_what_it_refused() {
+        let mut c = Connection::new(
+            crate::remote::ConnectionId::Saved(1),
+            "x",
+            crate::remote::RemoteKind::Ftp,
+        );
+        c.name = "ovh-perso".into();
+        let said = |fault| {
+            let refusal = Refusal::AtProxy {
+                proxy: "proxy.exemple.lan:3128".into(),
+                to: "ftp.exemple.fr:50012".into(),
+                fault,
+            };
+            refusal_alert(&refusal, &c).unwrap().text()
+        };
+        assert_eq!(
+            said(ProxyFault::Forbids),
+            "Le proxy proxy.exemple.lan:3128 n'autorise pas le passage vers ftp.exemple.fr:50012."
+        );
+        assert_eq!(
+            said(ProxyFault::CannotReach),
+            "Le proxy proxy.exemple.lan:3128 n'arrive pas à joindre ftp.exemple.fr:50012."
+        );
+        assert_eq!(
+            said(ProxyFault::Silent),
+            "Le proxy proxy.exemple.lan:3128 ne répond pas."
+        );
+        assert_eq!(
+            said(ProxyFault::Missing),
+            "Aucun proxy HTTP n'est réglé sur ce PC (HTTPS_PROXY)."
+        );
+        assert_eq!(
+            refusal_alert(&Refusal::PassiveOnly, &c).unwrap().text(),
+            PASSIVE_ONLY
+        );
+    }
+
+    #[test]
     fn bastion_refusals_say_who() {
         let mut c = vps();
         c.name = "srv-interne".into();
