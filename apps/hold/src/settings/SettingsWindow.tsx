@@ -39,7 +39,8 @@ import { NOT_SAVED_REST, NOT_YET_SAVED, notSavedDetail, notSavedTitle } from "./
 import { keysRestText, KeysSection, rowFound } from "./keys";
 import { ConnectionsSection, type LeaveGuard } from "./connections";
 import { KeptOldSection } from "./keptOld";
-import { rowMatches, SECTIONS, SFTP_SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
+import { NavIcon } from "./navIcons";
+import { rowMatches, SECTIONS, SFTP_SECTIONS, type Row, type SectionContext, type SectionFamily, type SectionId } from "./sections";
 import { UnsentSection } from "./unsent";
 
 /**
@@ -289,6 +290,13 @@ export function SettingsWindow({
     return { section, blocks, found };
   });
   const shown = built.find((b) => b.section.id === current);
+  // the list at left, its sections by family (they follow each other in `SECTIONS`); a family with none has no title
+  const families: { name: SectionFamily | null; items: typeof built }[] = [];
+  for (const item of built) {
+    const last = families.at(-1);
+    if (last && last.name === item.section.family) last.items.push(item);
+    else families.push({ name: item.section.family, items: [item] });
+  }
 
   const go = (id: SectionId, focusNav = false) => {
     if (id === current) return;
@@ -409,36 +417,52 @@ export function SettingsWindow({
               </button>
             )}
           </label>
-          {built.map(({ section: s, found }) => (
-            <button
-              key={s.id}
-              type="button"
-              data-section={s.id}
-              aria-current={s.id === section ? "page" : undefined}
-              data-unfound={searching && found === 0 ? true : undefined}
-              tabIndex={s.id === section ? 0 : -1}
-              className="hold-set-nav-item"
-              onClick={() => go(s.id)}
-              onKeyDown={onNavKey}
-            >
-              <span className="hold-set-nav-name" title={s.name}>
-                {s.name}
-              </span>
-              {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
-              {!searching && (waiting[s.id] ?? 0) > 0 && (
-                <span className="hold-set-nav-badge" aria-label={`${waiting[s.id]} en attente`}>
-                  {waiting[s.id]}
-                </span>
-              )}
-              {!searching && s.id === "keys" && settings.notDefault.keys > 0 && (
-                <span className="hold-set-nav-badge" title={settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}>
-                  {settings.notDefault.keys}
-                  {/* (the word goes under 840 px: « 2 », spec 0.8.1) */}
-                  <span className="hold-set-nav-badge-word">{settings.notDefault.keys > 1 ? " modifiés" : " modifié"}</span>
-                </span>
-              )}
-            </button>
-          ))}
+          {/* (a box of its own: it scrolls, the search stays) */}
+          <div className="hold-set-nav-list">
+            {families.map(({ name, items }) => {
+              const buttons = items.map(({ section: s, found }) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  data-section={s.id}
+                  aria-current={s.id === section ? "page" : undefined}
+                  data-unfound={searching && found === 0 ? true : undefined}
+                  tabIndex={s.id === section ? 0 : -1}
+                  className="hold-set-nav-item"
+                  onClick={() => go(s.id)}
+                  onKeyDown={onNavKey}
+                >
+                  <NavIcon id={s.id} />
+                  <span className="hold-set-nav-name" title={s.name}>
+                    {s.name}
+                  </span>
+                  {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
+                  {!searching && (waiting[s.id] ?? 0) > 0 && (
+                    <span className="hold-set-nav-badge" aria-label={`${waiting[s.id]} en attente`}>
+                      {waiting[s.id]}
+                    </span>
+                  )}
+                  {!searching && s.id === "keys" && settings.notDefault.keys > 0 && (
+                    <span className="hold-set-nav-badge" title={settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}>
+                      {settings.notDefault.keys}
+                      {/* (the word goes under 840 px: « 2 », spec 0.8.1) */}
+                      <span className="hold-set-nav-badge-word">{settings.notDefault.keys > 1 ? " modifiés" : " modifié"}</span>
+                    </span>
+                  )}
+                </button>
+              ));
+              if (!name) return buttons;
+              const title = `hold-set-family-${items[0]!.section.id}`;
+              return (
+                <div key={name} role="group" aria-labelledby={title} className="hold-set-nav-group">
+                  <div id={title} className="hold-set-nav-family">
+                    {name}
+                  </div>
+                  {buttons}
+                </div>
+              );
+            })}
+          </div>
         </nav>
         <main className="hold-set-main">
           {/* (a box of its own only under 560 px of height, where the head scrolls with the page: spec 0.8.1) */}

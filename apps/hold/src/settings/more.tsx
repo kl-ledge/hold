@@ -14,6 +14,7 @@ const options = <T extends string>(key: keyof typeof CHOICES) => Object.entries(
 export const favorites: Section = {
   id: "favorites",
   name: "Favoris",
+  family: "Fichiers",
   lead: "Les dossiers de l’étoile et de Ctrl\u00a0D, rangés en groupes : un groupe s’ouvre en sous-menu.",
   reset: false,
   blocks: (ctx) => [
@@ -36,6 +37,7 @@ export const favorites: Section = {
 export const copies: Section = {
   id: "copies",
   name: "Copies",
+  family: "Fichiers",
   lead: "La copie, le déplacement et la suppression de fichiers.",
   reset: true,
   blocks: (ctx) => [
@@ -259,6 +261,7 @@ export function keptText(kept: { searches: number; names: number }): string {
 export const search: Section = {
   id: "search",
   name: "Recherche et index",
+  family: "Fichiers",
   lead: "Les lecteurs que Ctrl\u00a0F connaît par cœur, et les dossiers qu’il laisse de côté.",
   reset: true,
   rest: "L’index se met à jour en arrière-plan ; un lecteur ajouté se construit tout de suite.",
@@ -316,6 +319,7 @@ export const search: Section = {
 export const archives: Section = {
   id: "archives",
   name: "Archives",
+  family: "Fichiers",
   lead: "Les archives ouvertes comme des dossiers, et celles que fait Alt\u00a0F5.",
   reset: true,
   blocks: ({ settings, apply, locked }) => {
@@ -468,6 +472,7 @@ function EditorField({ ctx, value }: { ctx: SectionContext; value: string }) {
 export const viewer: Section = {
   id: "viewer",
   name: "Visionneuse",
+  family: "Fichiers",
   lead: "F3 pour voir, F4 pour modifier, Ctrl\u00a0Q pour l’aperçu.",
   reset: true,
   blocks: (ctx) => {

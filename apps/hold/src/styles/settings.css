@@ -86,7 +86,7 @@
 }
 
 .hold-set-nav {
-  width: 224px;
+  width: 252px;
   flex: none;
   box-sizing: border-box;
   padding: 12px 8px;
@@ -97,8 +97,33 @@
   gap: 2px;
 }
 
+/* The sections by family, under the search (mockup `docs/mockups/reglages-connexions`): they alone scroll. The box
+   reaches the column's edges and takes its padding back, so a focus ring is not cut. */
+.hold-set-nav-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: -3px -8px -12px;
+  padding: 3px 8px 12px;
+}
+.hold-set-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.hold-set-nav-family {
+  margin: 12px 12px 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--at-ink2);
+}
+
 .hold-set-search {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   height: 32px;
@@ -152,12 +177,21 @@
 .hold-settings .hold-set-nav-item {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 8px;
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
   border-radius: 8px;
   text-align: left;
   color: var(--at-ink2);
+}
+.hold-set-nav-item svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .hold-settings .hold-set-nav-item[aria-current="page"] {
   background: var(--at-raise);
@@ -1027,6 +1061,15 @@
   .hold-set-nav {
     width: 184px;
   }
+  /* (tighter around the icons, so the names still fit) */
+  .hold-settings .hold-set-nav-item {
+    gap: 6px;
+    padding: 0 8px;
+  }
+  .hold-set-nav-family {
+    margin-left: 8px;
+    margin-right: 8px;
+  }
   .hold-set-head {
     padding-left: 20px;
     padding-right: 20px;
@@ -1065,9 +1108,6 @@
   .hold-set-scroll > .hold-set-form {
     flex: none;
     overflow: visible;
-  }
-  .hold-set-nav {
-    overflow-y: auto;
   }
 }
 
