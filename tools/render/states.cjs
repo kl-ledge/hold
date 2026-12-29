@@ -3600,7 +3600,10 @@ for (const name of [...FILE_STATES, "fichiers-distant", "fichiers-distant-lectur
 
 // « Quoi de neuf » open at start (mockup docs/mockups/quoi-de-neuf), on the notes and the clips of this Hold: « La vidéo ne
 // se lit pas » without its clips; several versions, the older one made up; a single new thing; the smallest window
-const NEWS = require("../../apps/hold/whats-new/0.13.0/notes.json");
+// (the newest there are, whatever their version: the clips the page plays go by it, and invented notes would have none)
+const NEWS_FOLDER = path.join(root, "apps/hold/whats-new");
+const NEWEST = fs.readdirSync(NEWS_FOLDER).sort((a, b) => b.localeCompare(a, "en", { numeric: true }))[0];
+const NEWS = require(path.join(NEWS_FOLDER, NEWEST, "notes.json"));
 const OLDER = {
   version: "0.11.0",
   features: [
