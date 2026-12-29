@@ -27,13 +27,13 @@ use crate::lister::BATCH;
 use crate::ops::{BinRefusal, OpSource};
 
 /// The most items of a request.
-const MOST: usize = 10_000;
+pub(super) const MOST: usize = 10_000;
 
 /// The most items of a permanent deletion: the person is shown them all.
 const MOST_DELETED: usize = 1000;
 
 /// How many refused items a message names.
-const NAMED: usize = 10;
+pub(super) const NAMED: usize = 10;
 
 /// Answers a request that acts, but for [`Request::Operation`], which may wait: the session's.
 pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
@@ -54,6 +54,11 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
             on_conflict,
         } => move_(asked, &sources, &folder, on_conflict),
         Request::Rename { path, name } => rename(asked, &path, &name),
+        Request::RenameMany {
+            folder,
+            names,
+            preview,
+        } => super::renames::rename_many(asked, &folder, names, preview),
         Request::CreateFolder { path } => create_folder(asked, &path),
         Request::Compress { sources, archive } => compress(asked, &sources, &archive),
         Request::Extract {
@@ -381,9 +386,9 @@ struct Inside {
 }
 
 /// A request being checked.
-struct Asked<'a> {
-    session: &'a Session,
-    env: &'a Env,
+pub(super) struct Asked<'a> {
+    pub(super) session: &'a Session,
+    pub(super) env: &'a Env,
     /// The folders already looked for in an archive: `None`, not in one.
     inside: HashMap<PathBuf, Option<Inside>>,
 }
@@ -406,7 +411,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Why `path` could not be looked at.
-    fn unseen(&self, path: &Path, error: ListError) -> String {
+    pub(super) fn unseen(&self, path: &Path, error: ListError) -> String {
         let why = match error {
             ListError::Cancelled => return STOPPED.into(),
             ListError::Archive(ArchiveFault::PasswordNeeded | ArchiveFault::PasswordWrong) => {
@@ -633,7 +638,7 @@ impl<'a> Asked<'a> {
     }
 
     /// The folder `given`, which is there and can be written in.
-    fn folder(&mut self, given: &str) -> Result<PathBuf, String> {
+    pub(super) fn folder(&mut self, given: &str) -> Result<PathBuf, String> {
         let folder = whole(given)?;
         self.is_folder(&folder)?;
         Ok(folder)
@@ -662,7 +667,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Starts `work`, all checked.
-    fn start(&self, work: Work, undoable: bool) -> Answer {
+    pub(super) fn start(&self, work: Work, undoable: bool) -> Answer {
         // (the disk itself, whatever the texts said: no file is gone through as a folder)
         if let Some(why) = crate::archives::refused(&work) {
             return Err(match why.archive {
@@ -764,7 +769,7 @@ fn item(given: &str) -> Result<PathBuf, String> {
 
 /// Whether `path` is the root of a drive, a share or a server, or as much: the folder where a
 /// distribution of WSL has the drives of Windows, `\\wsl.localhost\Ubuntu\mnt`, or one of them.
-fn is_root(path: &Path) -> bool {
+pub(super) fn is_root(path: &Path) -> bool {
     let mnt = |path: &Path| {
         let up = path::parent(path);
         path::file_name(path).is_some_and(|n| n.eq_ignore_ascii_case("mnt"))
@@ -797,17 +802,22 @@ fn sources_of(all: Vec<Here>) -> Vec<Source> {
     all.into_iter().map(|h| h.source).collect()
 }
 
-/// The paths `given`, `most` at most, each once and none in another.
-fn items(given: &[String], most: usize) -> Result<Vec<PathBuf>, String> {
-    if given.is_empty() {
+/// Refuses no item, and more than `most`.
+pub(super) fn counted(given: usize, most: usize) -> Result<(), String> {
+    if given == 0 {
         return Err("Aucun élément n'est donné.".into());
     }
-    if given.len() > most {
+    if given > most {
         return Err(format!(
-            "{} éléments sont donnés, {most} au plus par demande : faites-en plusieurs.",
-            given.len()
+            "{given} éléments sont donnés, {most} au plus par demande : faites-en plusieurs."
         ));
     }
+    Ok(())
+}
+
+/// The paths `given`, `most` at most, each once and none in another.
+fn items(given: &[String], most: usize) -> Result<Vec<PathBuf>, String> {
+    counted(given.len(), most)?;
     let paths: Result<Vec<_>, _> = given.iter().map(|p| item(p)).collect();
     let paths = paths?;
     let as_source = |path: &PathBuf| Source {
@@ -866,7 +876,7 @@ fn gone(path: &Path) -> String {
     format!("{} n'existe pas.", quoted(path))
 }
 
-fn a_root(path: &Path) -> String {
+pub(super) fn a_root(path: &Path) -> String {
     format!(
         "{} est la racine d'un lecteur, d'un partage ou d'un serveur : Hold n'agit que sur ce qui est dedans.",
         quoted(path)

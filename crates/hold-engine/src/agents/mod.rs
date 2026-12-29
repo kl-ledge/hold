@@ -10,6 +10,7 @@
 pub mod idle;
 mod ops;
 mod read;
+mod renames;
 mod session;
 #[cfg(test)]
 mod tests;

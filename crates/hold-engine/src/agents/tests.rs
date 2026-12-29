@@ -9,8 +9,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{
-    FilesReply, FolderReply, Frame, Hello, Item, MAX_FRAME, NamesReply, OnClash, OperationReply,
-    PROTOCOL, Reply, Request, Welcome, read_frame, write_frame,
+    FilesReply, FolderReply, Frame, Hello, Item, MAX_FRAME, NamesReply, NewName, NewNames, OnClash,
+    OperationReply, PROTOCOL, Renaming, Reply, Request, Welcome, read_frame, write_frame,
 };
 use hold_core::archive::{ArchiveFault, ArchivePlace, Place};
 use hold_core::drive::{Drive, DriveKind};
@@ -18,6 +18,7 @@ use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::keymap::Action;
 use hold_core::listing::{FolderSize, ListError};
 use hold_core::messages::OpenFailure;
+use hold_core::multi_rename::RenameMask;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{
     Done, Failure, Member as Packed, Mode, OnConflict, OpId, Outcome, Source, Stamp, Work,

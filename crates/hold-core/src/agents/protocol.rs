@@ -9,13 +9,14 @@ use std::io::{self, BufRead, Read, Write};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::multi_rename::RenameMask;
 use crate::ops::{Failure, LeftOut, OpId};
 use crate::search::Advanced;
 use crate::sort::SortSpec;
 use crate::state::AgentOpState;
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// The longest frame, in bytes: one JSON line, its `\n` included.
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -92,6 +93,31 @@ pub enum OnClash {
     KeepBoth,
 }
 
+/// The new names a [`Request::RenameMany`] gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NewNames {
+    /// One by one.
+    Given(Vec<Renaming>),
+    /// By Ctrl M's rule, for the entries of these names; its counter goes in their order.
+    Rule {
+        /// The entries.
+        names: Vec<String>,
+        /// The rule.
+        mask: RenameMask,
+    },
+}
+
+/// An entry's name, and its new one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Renaming {
+    /// Its name now.
+    pub from: String,
+    /// Its new name.
+    pub to: String,
+}
+
 /// What an agent asks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -164,6 +190,16 @@ pub enum Request {
         /// Its new name.
         name: String,
     },
+    /// Give entries of one folder new names, all of them or none: [`Reply::Started`], or
+    /// [`Reply::NewNames`] to a preview.
+    RenameMany {
+        /// The folder.
+        folder: String,
+        /// The new names.
+        names: NewNames,
+        /// Only say what the names would be.
+        preview: bool,
+    },
     /// Make a folder, with those above it that are missing: [`Reply::Started`].
     CreateFolder {
         /// The folder.
@@ -232,6 +268,11 @@ pub enum Reply {
     Names(NamesReply),
     /// To [`Request::SearchFiles`].
     Files(FilesReply),
+    /// To a preview of [`Request::RenameMany`]: every entry given, in its order.
+    NewNames {
+        /// The names.
+        lines: Vec<NewName>,
+    },
     /// An operation was started, or waits for the person ([`Request::DeletePermanently`]).
     Started {
         /// Its number.
@@ -248,6 +289,18 @@ pub enum Reply {
         /// Why, in French.
         message: String,
     },
+}
+
+/// The name an entry would take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewName {
+    /// Its name now.
+    pub from: String,
+    /// The name it would take.
+    pub to: String,
+    /// Why it would not, in French.
+    pub refusal: Option<String>,
 }
 
 /// A file or a folder.
@@ -547,6 +600,22 @@ mod tests {
                 path: r"C:\a".into(),
                 name: "b".into(),
             },
+            Request::RenameMany {
+                folder: folder.clone(),
+                names: NewNames::Given(vec![Renaming {
+                    from: "a".into(),
+                    to: "b".into(),
+                }]),
+                preview: true,
+            },
+            Request::RenameMany {
+                folder: folder.clone(),
+                names: NewNames::Rule {
+                    names: vec!["a".into()],
+                    mask: RenameMask::default(),
+                },
+                preview: false,
+            },
             Request::CreateFolder {
                 path: folder.clone(),
             },
@@ -596,6 +665,13 @@ mod tests {
                 timed_out: true,
                 unread: true,
             }),
+            Reply::NewNames {
+                lines: vec![NewName {
+                    from: "a".into(),
+                    to: "b?".into(),
+                    refusal: Some("Non.".into()),
+                }],
+            },
             Reply::Started {
                 id: OpId(7),
                 undoable: true,
