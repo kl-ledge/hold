@@ -200,7 +200,7 @@ test("the files window asking for Connexions closes the page, which does not com
   const rerender = openNews(LATEST);
   reopen();
   rerender({ go: { seq: 3, to: { kind: "new" } } });
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Connexions");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Nouvelle connexion");
   expect(newsPage()).toBeNull();
   expect(document.querySelector(".hold-set-body")?.hasAttribute("inert")).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "À propos" }));
