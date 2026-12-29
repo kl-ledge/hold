@@ -26,7 +26,7 @@ services:
         ipv4_address: 10.80.15.10
 
   bastion:
-    # An SSH bastion in front of `sftp`, which it alone knows by that name (bastion/sshd_config):
+    # An SSH bastion in front of `sftp`, `s3` and the FTP servers, which it alone knows by these names (bastion/sshd_config):
     # one key account, `rebond`, the same key as `cle`
     image: atmoz/sftp:alpine@sha256:cf3fbb95fb4577657af5962164a3dc020df68d56ad416014f5b9fafdec62dbb3
     command: ["rebond::1001:100"]
@@ -38,6 +38,8 @@ services:
     networks:
       hold-remote-test:
         ipv4_address: 10.80.15.14
+      hold-remote-ftp:
+        ipv4_address: 10.80.16.14
 
   s3:
     # MinIO (S3 with If-Match, versions on request). minio/minio is no longer published on

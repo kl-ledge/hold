@@ -6,10 +6,11 @@ import type { BastionAnswer, BastionDelete, BastionTrialView, ConnectionsView, C
 const calls: [string, ...unknown[]][] = [];
 const names = () => calls.map((c) => c[0]);
 const last = (name: string) => calls.filter((c) => c[0] === name).at(-1);
-const straight: RouteView = { jump: null, line: null };
+const straight: RouteView = { jump: null, program: null, line: null };
 /** What Rust answers, a promise where the test chooses when. */
 const rust: {
   route: (form: Record<string, unknown>) => Promise<RouteView | null>;
+  reached: (form: Record<string, unknown>) => RouteView | null;
   create: () => Promise<BastionAnswer>;
   apply: BastionAnswer;
   question: BastionDelete;
@@ -54,6 +55,7 @@ vi.mock("../lib/ipc", () => ({
     ),
     s3Profiles: () => Promise.resolve([]),
     connectionRoute: (form: Record<string, unknown>) => (calls.push(["route", form]), rust.route(form)),
+    bastionRoute: (form: Record<string, unknown>) => Promise.resolve(rust.reached(form)),
     bastionForm: (id: string) => (
       calls.push(["bastionForm", id]),
       say("bastion", bastionForms[id] ? { ...bastionForms[id], hostKey: rust.hostKey } : null)
@@ -195,6 +197,7 @@ const status = (box: HTMLElement = document.body) => within(box).getByRole("stat
 beforeEach(() => {
   calls.length = 0;
   rust.route = () => Promise.resolve(straight);
+  rust.reached = () => straight;
   rust.create = () => Promise.resolve({ id: "b3", line: null, refusals: [], gone: false });
   rust.apply = { id: null, line: "Appliqué.", refusals: [], gone: false };
   rust.question = { kind: "confirm", text: "Aucune connexion ne passe par lui." };
@@ -393,13 +396,94 @@ test("the route is asked as the form opens, then 300 ms after the address change
   expect(answers).toHaveLength(2);
 });
 
-test("no « Passer par » for SMB, FTP nor S3", async () => {
+test("a connection or a bastion a program reaches says which; a line that does not read is said in its place", async () => {
+  rust.route = (form) => Promise.resolve(form.bastion ? straight : { ...straight, program: "connect.exe" });
+  const by = "Passe par connect.exe, selon ~/.ssh/config.";
+  await shown();
+  expect(accessible(field())).toEqual({ name: "Passer par Aucun bastion", description: by });
+
+  vi.useFakeTimers();
+  const unread = "Le ProxyCommand de tube dans ~/.ssh/config n'est pas lisible.";
+  rust.reached = ({ address }) =>
+    address === "b-prod" ? { ...straight, program: "connect.exe" } : address === "tube" ? { ...straight, line: unread } : straight;
+  await openAdd();
+  const box = within(screen.getByRole("dialog"));
+  const address = box.getByRole("textbox", { name: "Adresse" });
+  const typed = async (value: string) => {
+    await act(async () => void fireEvent.change(address, { target: { value } }));
+    await act(async () => void vi.advanceTimersByTime(300));
+    return accessible(address).description;
+  };
+  expect(await typed("b-prod")).toBe(by);
+  expect(await typed("tube")).toBe(unread);
+  expect(address.getAttribute("aria-invalid")).toBe("true");
+  expect(await typed("alice@bastion.exemple.fr")).toContain("Un nom de ~/.ssh/config marche aussi.");
+});
+
+test("no « Passer par » for SMB", async () => {
   await shown();
   expect(field()).toBeTruthy();
-  for (const name of ["nas", "ftp", "photos"]) {
+  for (const name of ["nas"]) {
     await click(screen.getByText(name));
     expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", name);
     expect(screen.queryByRole("button", { name: /^Passer par/ })).toBeNull();
+  }
+});
+
+test("S3: the bastion chosen is sent, no word of the terminal, and the secret key stays kept", async () => {
+  const before = forms.c6!;
+  forms.c6 = { ...before, access: "keys", accessKeyId: "EXEMPLE", keeps: { secretKey: true, password: false, passphrase: false } };
+  try {
+    await shown();
+    await click(screen.getByText("photos"));
+    const kept = () => [
+      screen.getByLabelText<HTMLInputElement>("Clé secrète").placeholder,
+      screen.getByRole("checkbox", { name: /Retenir la clé secrète/ }).getAttribute("aria-checked"),
+    ];
+    const dots = kept();
+    expect(dots).toEqual(["••••••••••", "true"]);
+    await click(field());
+    await click(entries()[1]!);
+    expect(hint()!.textContent).toBe("Hold ouvre d’abord le bastion, puis le serveur à travers lui.");
+    expect(kept()).toEqual(dots);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ kind: "s3", bastion: "b1", remember: true });
+  } finally {
+    forms.c6 = before;
+  }
+});
+
+test("FTP: a bastion or the PC's proxy, passive alone with either, and the password kept for the way as saved", async () => {
+  const before = forms.c5!;
+  forms.c5 = { ...before, passive: false, keeps: { password: true, passphrase: false, secretKey: false } };
+  try {
+    await shown();
+    await click(screen.getByText("ftp"));
+    const mode = (name: string) => screen.getByRole<HTMLButtonElement>("radio", { name });
+    const state = () => [mode("Passif").getAttribute("aria-checked"), mode("Actif").disabled];
+    const retained = () => screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked");
+    expect([state(), retained()]).toEqual([["false", false], "true"]);
+    await click(field());
+    await click(entries()[1]!);
+    expect([state(), retained()]).toEqual([["true", true], "false"]);
+    expect(screen.queryByRole("radio", { name: "Celui du PC" })).toBeNull();
+    await click(field());
+    await click(entries()[0]!);
+    expect([state(), retained()]).toEqual([["true", false], "true"]);
+    await click(mode("Celui du PC"));
+    expect([state(), retained()]).toEqual([["true", true], "true"]);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ proxy: true, passive: true });
+    expect(last("connectionApply")![2]).not.toHaveProperty("bastion");
+    await click(screen.getAllByRole("radio", { name: "Aucun" }).at(-1)!);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).not.toHaveProperty("proxy");
+    await click(field());
+    await click(entries()[1]!);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ kind: "ftp", bastion: "b1", passive: true, remember: false });
+  } finally {
+    forms.c5 = before;
   }
 });
 

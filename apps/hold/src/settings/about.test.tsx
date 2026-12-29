@@ -6,7 +6,7 @@ import { version } from "../../package.json";
 import type { SettingsView, ThemeView, UpdateView, WhatsNewNotes } from "../lib/snapshot";
 
 const calls: string[] = [];
-vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ close: () => (calls.push("close"), Promise.resolve()) }) }));
 vi.mock("../lib/ipc", () => ({
   filesFocus: () => (calls.push("filesFocus"), Promise.resolve()),
   intents: {
@@ -158,6 +158,11 @@ test("Échap closes the page, not Paramètres, and gives the keyboard back to «
   expect(document.querySelector(".hold-set-body")?.hasAttribute("inert")).toBe(false);
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Revoir" }));
   expect(calls).toEqual([]);
+  // (held down, it stops there; pressed again, it closes Paramètres)
+  fireEvent.keyDown(document.activeElement!, { key: "Escape", repeat: true });
+  expect(calls).toEqual([]);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(calls).toEqual(["close"]);
 });
 
 test("with the keyboard gone from the page (a click on the title bar), Échap still closes the page only", () => {

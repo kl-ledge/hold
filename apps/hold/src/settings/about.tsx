@@ -135,6 +135,7 @@ function newsRow(latest: WhatsNewNotes, open: () => void): Row {
 export const about: Section = {
   id: "about",
   name: "À propos",
+  family: "Hold",
   lead: "La version de Hold et ses mises à jour.",
   reset: false,
   rest: "",

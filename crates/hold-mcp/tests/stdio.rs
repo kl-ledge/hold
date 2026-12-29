@@ -104,21 +104,27 @@ fn it_speaks_mcp_on_stdio() {
         tools,
         [
             "cancel",
+            "compare_folders",
             "compress",
             "copy",
             "create_folder",
             "delete_permanently",
             "extract",
+            "find_duplicates",
+            "folder_sizes",
             "list_folder",
             "move",
             "operation",
             "organize",
             "recycle",
             "rename",
+            "rename_many",
             "search_files",
             "search_names",
             "show",
             "status",
+            "tags",
+            "test_archive",
             "undo"
         ]
     );

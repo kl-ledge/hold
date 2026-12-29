@@ -45,7 +45,7 @@ export interface SectionContext {
   news: { latest: WhatsNewNotes | null; open: () => void };
 }
 
-/** One line of a form: its label at left (240 px), its controls at right, a grey sentence under them. */
+/** One line of a form: its label at left, its controls at right, a grey sentence under them. */
 export interface Row {
   id: string;
   label: string;
@@ -60,11 +60,13 @@ export interface Row {
   live?: boolean;
   /** A list under the controls (drives, folders, favourites), before the hint. */
   below?: ReactNode;
+  /** The label above, the controls across the card: a list or an editor. */
+  tall?: boolean;
   /** Only `below`, across the block, without a label (lot 8, the tags' names): the label is for « Chercher un réglage ». */
   wide?: boolean;
 }
 
-/** A block titled in small capitals. */
+/** A card of rows under its title. */
 export interface Block {
   name: string;
   rows: Row[];
@@ -72,10 +74,15 @@ export interface Block {
   className?: string;
 }
 
+/** The families of the list at left, each under its title. */
+export type SectionFamily = "Apparence" | "Fichiers" | "Réseau" | "Clavier" | "Hold";
+
 /** A section of the window. */
 export interface Section {
   id: SectionId;
   name: string;
+  /** Its family in the list at left; `null` for Général, alone at the head. */
+  family: SectionFamily | null;
   /** The sentence under the title: what it sets. */
   lead: string;
   /** The lead as shown, when some of its words are drawn apart (Connexions: `\\serveur` in Geist Mono); `lead` stays its text. */
@@ -144,6 +151,7 @@ export const LINE_HIDDEN_HINT = "La ligne de commande est masquée : les lettres
 const general: Section = {
   id: "general",
   name: "Général",
+  family: null,
   reset: true,
   lead: "Le thème, ce que Hold ouvre au démarrage et l’accès des agents.",
   blocks: ({ settings, theme, apply, locked }) => {
@@ -258,6 +266,7 @@ const general: Section = {
 const display: Section = {
   id: "display",
   name: "Affichage",
+  family: "Apparence",
   reset: true,
   lead: "La taille de l’interface, les colonnes des volets en vue Détails et les couleurs des fichiers.",
   blocks: (ctx) => {
@@ -300,6 +309,7 @@ const display: Section = {
           },
           {
             id: "columns",
+            tall: true,
             label: "Colonnes",
             sub: "Cochées\u00a0: affichées. Glisser pour l’ordre.",
             controls: null,
@@ -312,6 +322,7 @@ const display: Section = {
         rows: [
           {
             id: "colorRules",
+            tall: true,
             label: "Règles",
             sub: "La première règle qui s’applique colore le nom",
             controls: (
@@ -350,6 +361,7 @@ const display: Section = {
 const panes: Section = {
   id: "panes",
   name: "Volets et onglets",
+  family: "Apparence",
   reset: true,
   lead: "Comment s’ouvrent les volets, les onglets et les dossiers.",
   blocks: ({ settings, apply, locked }) => {
@@ -565,6 +577,7 @@ export function historyText(count: number): string {
 const commandLine: Section = {
   id: "commandLine",
   name: "Ligne de commande",
+  family: "Clavier",
   reset: true,
   lead: "La ligne sous les volets, et le terminal ouvert dans le dossier.",
   blocks: ({ settings, apply, locked }) => {
@@ -628,6 +641,7 @@ const commandLine: Section = {
 const sidebar: Section = {
   id: "sidebar",
   name: "Barre latérale",
+  family: "Apparence",
   reset: true,
   lead: "Vos favoris, vos dossiers et vos lecteurs à côté des volets, toujours sous les yeux.",
   blocks: ({ settings, apply, locked, ...rest }) => {
@@ -636,6 +650,7 @@ const sidebar: Section = {
     const rows: Row[] = [
       {
         id: "sidebarSections",
+        tall: true,
         label: "Sections",
         sub: "Dans l’ordre de la barre",
         controls: <SidebarSections ctx={{ settings, apply, locked, ...rest }} />,
@@ -740,6 +755,7 @@ const sidebar: Section = {
 const keys: Section = {
   id: "keys",
   name: "Raccourcis clavier",
+  family: "Clavier",
   lead: KEYS_LEAD,
   blocks: () => [],
   reset: false,
@@ -749,6 +765,7 @@ const keys: Section = {
 const connections: Section = {
   id: "connections",
   name: "Connexions",
+  family: "Réseau",
   lead: CONNECTIONS_LEAD,
   leadShown: CONNECTIONS_LEAD_SHOWN,
   blocks: () => [],
@@ -759,6 +776,7 @@ const connections: Section = {
 const unsent: Section = {
   id: "unsent",
   name: "Modifications non renvoyées",
+  family: "Réseau",
   lead: "Des fichiers ouverts sur un serveur par F4, modifiés, et que Hold n’a pas pu renvoyer avant de se fermer. Leur copie est gardée sur ce PC, Hold ne l’efface jamais sans votre choix, et il vous les propose à chaque lancement.",
   blocks: () => [],
   reset: false,
@@ -769,6 +787,7 @@ const unsent: Section = {
 const keptOld: Section = {
   id: "keptOld",
   name: "Anciens fichiers gardés",
+  family: "Réseau",
   lead: "Quand Hold remplace un fichier sur un serveur SFTP ou FTP, il garde l’ancien à côté, sous un nom caché. Il ne le supprime jamais seul : une modification faite entre-temps sur le serveur serait perdue.",
   blocks: () => [],
   reset: false,
@@ -778,22 +797,22 @@ const keptOld: Section = {
 /** The sections that exist only while SFTP is offered (maquette `rubriques-f4`: like the rest of F4 on a server). */
 export const SFTP_SECTIONS: readonly SectionId[] = ["unsent", "keptOld"];
 
-/** The sections of the window, in the order of the list (mockup; Connexions after Volets et onglets, `Reglages.dc.html`). */
+/** The sections of the window, in the order of the list: by family (spec `2026-12-29-hold-reglages-connexions`). */
 export const SECTIONS: readonly Section[] = [
   general,
   display,
+  sidebar,
   panes,
+  favorites,
+  copies,
+  search,
+  archives,
+  viewer,
   connections,
   unsent,
   keptOld,
-  sidebar,
-  favorites,
   keys,
-  copies,
-  search,
   commandLine,
-  archives,
-  viewer,
   about,
 ];
 

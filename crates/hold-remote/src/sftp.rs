@@ -21,11 +21,12 @@ use hold_engine::remote::{Access, HopAccess, RemoteSource, Session};
 use russh::client;
 use russh_sftp::client::RawSftpSession;
 
-pub(crate) mod hosts;
 mod session;
 mod wire;
 
 use crate::bastion::Gate;
+use crate::program::Running;
+use crate::ssh::hosts;
 pub use crate::ssh::steps;
 use crate::ssh::{self, Checker, Endpoint};
 pub use session::SftpSession;
@@ -179,6 +180,8 @@ struct Link {
     home: String,
     /// The bastion's session, which lives and ends with this one.
     _gate: Option<Gate>,
+    /// The program of a `ProxyCommand`, killed with this session.
+    _running: Option<Running>,
 }
 
 /// Opens the session of `params`, through its bastion if it has one: the bastion within its
@@ -227,6 +230,7 @@ async fn open<S: FnMut(&str)>(
     trust: Option<&str>,
     step: &mut S,
 ) -> Result<Link, Refusal> {
+    let mut running = None;
     let handle = match gate {
         Some(gate) => {
             let stream = gate.stream_to(&at.host, at.port).await?;
@@ -236,9 +240,11 @@ async fn open<S: FnMut(&str)>(
             ssh::sign_on(at, stream, shown, trust, &mut |_: &str| {}).await?
         }
         None => {
-            let (stream, address) = ssh::dial(at, step).await?;
-            let shown = format!("{}:{} ({})", at.host, at.port, address.ip());
-            ssh::sign_on(at, stream, shown, trust, step).await?
+            let reached = ssh::dial(at, step).await?;
+            running = reached.running;
+            ssh::sign_on(at, reached.stream, reached.shown, trust, step)
+                .await
+                .map_err(|refusal| reached.blame.of(refusal))?
         }
     };
 
@@ -257,6 +263,7 @@ async fn open<S: FnMut(&str)>(
         home,
         // (the caller's, who puts it here)
         _gate: None,
+        _running: running,
     })
 }
 

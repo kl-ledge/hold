@@ -56,7 +56,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Début, Fin, Page préc., Page suiv. | TC | 1 | proto |
 | Choisir le lecteur d'un volet (Alt F1, Alt F2) : `Alt F1` ouvre la liste des lecteurs pour le volet gauche, `Alt F2` pour le volet droit ; une lettre ou les flèches puis Entrée choisissent, et le lecteur s'ouvre dans ce volet ; avec un seul volet, les deux ouvrent les lecteurs de ce volet | TC | 1 | écran |
 | Partages SMB, buckets S3, SFTP et FTP comme des dossiers, connexions gérées dans Paramètres › Connexions et ouvertes sous la puce du lecteur ([spec](specs/2026-12-23-hold-sources-distantes-design.md)) | RF, TC, Hold | après 7 | écran |
-| Bastions SSH : une liste dans Paramètres › Connexions, le champ « Passer par » d'une connexion SFTP, `ProxyJump` de `~/.ssh/config` suivi, et Ctrl Alt T par le même chemin ([spec](specs/2026-12-29-hold-bastions-design.md)) | Hold | après 7 | proto |
+| Bastions SSH : une liste dans Paramètres › Connexions, le champ « Passer par » d'une connexion SFTP, S3 ou FTP, le proxy du PC pour FTP, `ProxyJump` et `ProxyCommand` de `~/.ssh/config` suivis, et Ctrl Alt T par le même chemin ([spec](specs/2026-12-29-hold-bastions-design.md), [S3 et FTP](specs/2026-12-29-hold-bastions-s3-ftp-design.md), [`ProxyCommand`](specs/2026-12-29-hold-proxycommand-design.md)) | Hold | après 7 | proto |
 
 ## Sélection
 
@@ -133,7 +133,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Raccourcis clavier : 131 actions en 11 catégories, deux combinaisons chacune, saisie au clic, conflits signalés | Hold, TC | 6 | écran |
 | Schémas Hold (Total Commander), Explorateur ; import et export | Hold | 6 | écran |
 | ~~Import des réglages de Total Commander depuis `wincmd.ini` : raccourcis, favoris et leurs sous-menus, onglets, colonnes, couleurs~~ — retiré le 2026-12-25 à la demande du propriétaire, ne se fera pas | Hold | — | écran |
-| Pages Général, Affichage, Volets et onglets, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse | Hold | 6 | écran |
+| Pages Général, Affichage, Volets et onglets, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse, rangées par familles (Apparence, Fichiers, Réseau, Clavier, Hold) ; page centrée, un bloc par groupe, la commande à droite de son libellé, une liste ou un éditeur sous le sien ([spec](specs/2026-12-29-hold-reglages-connexions-design.md)) | Hold | 6 | écran |
 
 ## Agents
 

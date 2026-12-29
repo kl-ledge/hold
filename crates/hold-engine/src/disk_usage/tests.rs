@@ -262,3 +262,20 @@ fn an_entry_still_there_is_told_from_one_gone() {
     std::fs::remove_dir(&dir).unwrap();
     assert!(!still_there(&file), "its folder gone too");
 }
+
+#[test]
+fn a_measure_stopped_says_which_folders_are_whole() {
+    let d = Disk::default()
+        .dir("/m", vec![dir("a"), dir("z")])
+        .dir("/m/a", vec![file("c.txt", 5)])
+        .dir("/m/z", vec![file("d.txt", 7)]);
+    let stopped = || d.listed.load(Ordering::SeqCst) >= 2;
+    let mut last = None;
+    let (tree, _) = measure(&d, Path::new("/m"), &stopped, &mut |p| last = Some(p));
+    assert!(tree.stopped());
+    let top = last.unwrap().top;
+    let top: Vec<_> = (top.iter())
+        .map(|e| (e.name.as_str(), e.size, e.done))
+        .collect();
+    assert_eq!(top, [("a", 5, true), ("z", 0, false)]);
+}

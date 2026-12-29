@@ -907,7 +907,7 @@ test("an FTP connection (mockup scene ftp): Adresse and its hint, Chiffrement, A
     expect(screen.getByRole("radio", { name: "Passif" }).getAttribute("aria-checked")).toBe("true");
     // the order of the mockup and of design-ux (a): Adresse, Chiffrement, Anonyme, Mot de passe, Retenir, Mode, Groupe
     const labels = [...document.querySelectorAll(".hold-conn-label")].map((l) => l.textContent);
-    expect(labels).toEqual(["Adresse", "Chiffrement", "", "Mot de passe", "", "Mode", "Groupe"]);
+    expect(labels).toEqual(["Adresse", "Chiffrement", "", "Mot de passe", "", "Passer par", "Proxy", "Mode", "Groupe"]);
     // nothing changed: « Appliquer » greyed
     expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("radio", { name: "Actif" }));
@@ -1058,7 +1058,7 @@ test("a new FTP connection (design-ux, c): the example, FTPS explicite and Passi
   expect(screen.getByRole("checkbox", { name: "Anonyme" }).getAttribute("aria-checked")).toBe("false");
   expect(screen.getByRole("checkbox", { name: /Retenir le mot de passe/ }).getAttribute("aria-checked")).toBe("true");
   const labels = [...document.querySelectorAll(".hold-conn-label")].map((l) => l.textContent);
-  expect(labels).toEqual(["Adresse", "Chiffrement", "", "Mot de passe", "", "Mode", "Nom", "Groupe"]);
+  expect(labels).toEqual(["Adresse", "Chiffrement", "", "Mot de passe", "", "Passer par", "Proxy", "Mode", "Nom", "Groupe"]);
   fireEvent.change(address, { target: { value: "ftps://moi@ftp.exemple.fr/www" } });
   expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", "ftp.exemple.fr");
   // no port typed: implicit FTPS adds none (rule 5)

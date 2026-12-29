@@ -2,7 +2,7 @@
 // From rustyfiles crates/rf-win/src/sftp.rs at 00303a5, adapted for Hold.
 
 //! One SSH session: [`dial`] reaches a server, [`sign_on`] speaks SSH to it over any stream (a
-//! TCP connection, or a channel of another session).
+//! TCP connection, the program of a `ProxyCommand`, or a channel of another session).
 //!
 //! Connecting, in this order: the host's name resolved (`~/.ssh/config` read for it), the TCP
 //! connection, the server's key checked against `~/.ssh/known_hosts` (unknown: the person is
@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use hold_core::remote::connection::SftpAuth;
-use hold_core::remote::{Refusal, Secret, ssh_config};
+use hold_core::remote::{ProxyCommand, Refusal, Secret, ssh_config};
 use russh::MethodKind;
 use russh::client::{self, AuthResult};
 use russh::keys::agent::client::AgentClient;
@@ -31,7 +31,10 @@ use russh::keys::{HashAlg, PrivateKeyWithHashAlg};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
-use crate::sftp::hosts::{self, KeyCheck};
+use crate::program::{self, Heard, Running};
+use hosts::KeyCheck;
+
+pub(crate) mod hosts;
 
 /// The key files tried from `~/.ssh`, in OpenSSH's order.
 const KEY_FILES: [&str; 3] = ["id_ed25519", "id_ecdsa", "id_rsa"];
@@ -123,6 +126,9 @@ pub(crate) struct Endpoint {
     pub secret: Option<Secret>,
     /// `~/.ssh/known_hosts`; `None` without a home folder.
     pub known_hosts: Option<PathBuf>,
+    /// The program of its `ProxyCommand`; `Err`: a line Hold does not follow, never answered by
+    /// a direct connection. Unused behind a bastion.
+    pub proxy: Result<Option<ProxyCommand>, Refusal>,
 }
 
 impl Endpoint {
@@ -152,15 +158,16 @@ impl Endpoint {
             keys.retain(|k| k != own);
         }
         keys.dedup();
-        let (host, port) = found.place(host, port);
+        let (typed, asked) = (host, port);
+        let (host, port) = found.place(typed, asked);
         let user = if user.is_empty() {
-            found
-                .user
+            (found.user.clone())
                 .or_else(|| std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).ok())
                 .unwrap_or_default()
         } else {
             user.to_string()
         };
+        let proxy = found.proxy(typed, asked, &user);
         Self {
             host,
             port,
@@ -169,6 +176,7 @@ impl Endpoint {
             keys,
             secret: secret.cloned(),
             known_hosts: ssh.map(|d| d.join("known_hosts")),
+            proxy: proxy.map_err(|_| Refusal::ProxyCommandUnread),
         }
     }
 }
@@ -240,9 +248,71 @@ impl client::Handler for Checker {
     }
 }
 
+/// What SSH is spoken over.
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+
+/// A server reached, before a word of SSH.
+pub(crate) struct Dialed {
+    pub stream: Box<dyn Stream>,
+    /// What the question of an unknown key says of the host: `srv.exemple.fr:22 (203.0.113.10)`,
+    /// without the address when a program reached it.
+    pub shown: String,
+    pub blame: Blame,
+    /// The program, to keep as long as the session.
+    pub running: Option<Running>,
+}
+
+/// Whose fault a refusal is: the server's, or the program's that reached it.
+pub(crate) struct Blame(Option<Heard>);
+
+impl Blame {
+    /// `refusal`, met while signing in: the program's, when the connection broke before a byte
+    /// came from it.
+    pub(crate) fn of(&self, refusal: Refusal) -> Refusal {
+        match (&self.0, &refusal) {
+            (Some(heard), Refusal::Refused { .. }) if !heard.anything() => {
+                Refusal::ProxyCommandEnded {
+                    program: heard.program().to_string(),
+                }
+            }
+            _ => refusal,
+        }
+    }
+}
+
+/// `at` reached: by the program of its `ProxyCommand`, given the name as it is, or else
+/// directly. One never stands for the other.
+pub(crate) async fn dial<S: FnMut(&str)>(at: &Endpoint, step: &mut S) -> Result<Dialed, Refusal> {
+    let place = address(&at.host, at.port);
+    if let Some(command) = at.proxy.as_ref().map_err(Clone::clone)? {
+        step(steps::CONNECTING);
+        // (off the runtime's two threads: a program on a dead share is slow to start. Given up
+        // meanwhile, it is killed as soon as it has started)
+        let command = command.clone();
+        let started = tokio::task::spawn_blocking(move || program::start(&command)).await;
+        let (stream, heard, running) =
+            started.map_err(|e| Refusal::Refused { why: e.to_string() })??;
+        return Ok(Dialed {
+            stream: Box::new(stream),
+            shown: place,
+            blame: Blame(Some(heard)),
+            running: Some(running),
+        });
+    }
+    let (stream, reached) = direct(at, step).await?;
+    Ok(Dialed {
+        stream: Box::new(stream),
+        shown: format!("{place} ({})", reached.ip()),
+        blame: Blame(None),
+        running: None,
+    })
+}
+
 /// The host's name resolved, then the TCP connection to the first of its addresses that takes
 /// it.
-pub(crate) async fn dial<S: FnMut(&str)>(
+async fn direct<S: FnMut(&str)>(
     at: &Endpoint,
     step: &mut S,
 ) -> Result<(TcpStream, SocketAddr), Refusal> {

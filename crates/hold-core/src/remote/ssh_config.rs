@@ -1,11 +1,13 @@
 //! What `~/.ssh/config` says of a host, as `ssh` reads it (plan, PR 7: « `~/.ssh/config` lu pour
-//! l'hôte »): `HostName`, `Port`, `User`, `IdentityFile` and `ProxyJump` under the `Host` blocks
-//! whose patterns take the name typed. The first value given wins, as in `ssh`; every `IdentityFile`
-//! counts. `Match` blocks and `Include` are left out.
+//! l'hôte »): `HostName`, `Port`, `User`, `IdentityFile`, `ProxyJump` and `ProxyCommand` under the
+//! `Host` blocks whose patterns take the name typed. The first value given wins, as in `ssh`, and
+//! the first of `ProxyJump` and `ProxyCommand`; every `IdentityFile` counts. `Match` blocks and
+//! `Include` are left out.
 
 use std::path::{Path, PathBuf};
 
 use super::Bastion;
+use super::proxy_command::{self, Place, ProxyCommand, Unread};
 
 /// The settings of `~/.ssh/config` for one host.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -18,8 +20,21 @@ pub struct HostConfig {
     pub user: Option<String>,
     /// The `IdentityFile`s, `~` not yet expanded.
     pub identity_files: Vec<String>,
-    /// `ProxyJump`; `None` without the line.
+    /// `ProxyJump`; `None` without the line, or after a `ProxyCommand`.
     pub proxy_jump: Option<Jump>,
+    /// `ProxyCommand` as written, `none` included; `None` without the line, or after a
+    /// `ProxyJump`. It may hold the password of a proxy: [`Self::proxy`] reads it.
+    proxy_command: Option<Written>,
+}
+
+/// A `ProxyCommand` line, never written by `Debug`: it may hold the password of a proxy.
+#[derive(Clone, PartialEq, Eq)]
+struct Written(String);
+
+impl std::fmt::Debug for Written {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ProxyCommand(…)")
+    }
 }
 
 impl HostConfig {
@@ -31,6 +46,34 @@ impl HostConfig {
         };
         let host = self.host_name.as_deref().unwrap_or(host);
         (host.to_string(), port)
+    }
+
+    /// The program that reaches `typed`:`port`, as typed, for `user`; `None`: a direct
+    /// connection.
+    ///
+    /// # Errors
+    ///
+    /// [`Unread`]: never to be answered by a direct connection.
+    pub fn proxy(
+        &self,
+        typed: &str,
+        port: u16,
+        user: &str,
+    ) -> Result<Option<ProxyCommand>, Unread> {
+        let Some(Written(line)) = &self.proxy_command else {
+            return Ok(None);
+        };
+        if line.eq_ignore_ascii_case("none") {
+            return Ok(None);
+        }
+        let (host, port) = self.place(typed, port);
+        let place = Place {
+            typed,
+            host: &host,
+            port,
+            user,
+        };
+        proxy_command::read(line, &place).map(Some)
     }
 }
 
@@ -79,6 +122,7 @@ pub fn host_config(text: &str, host: &str) -> HostConfig {
             continue;
         }
         let (key, value) = split_line(line);
+        let written = value;
         let value = unquote(value);
         match key.to_ascii_lowercase().as_str() {
             "host" => applies = host_matches(value, host),
@@ -100,7 +144,17 @@ pub fn host_config(text: &str, host: &str) -> HostConfig {
                 }
             }
             "identityfile" => out.identity_files.push(value.to_string()),
-            "proxyjump" if out.proxy_jump.is_none() => out.proxy_jump = Some(jump(value)),
+            // (the first of the two alone, as `ssh`: `ProxyCommand none` hides a jump, but
+            // `ProxyJump none` hides no program)
+            "proxyjump" if out.proxy_jump.is_none() && out.proxy_command.is_none() => {
+                out.proxy_jump = Some(jump(value));
+            }
+            "proxycommand"
+                if out.proxy_command.is_none()
+                    && matches!(out.proxy_jump, None | Some(Jump::Direct)) =>
+            {
+                out.proxy_command = Some(Written(written.to_string()));
+            }
             _ => {}
         }
     }
@@ -254,6 +308,50 @@ Match host other
     fn a_match_block_is_left_out() {
         let c = host_config("Match all\n  Port 9\n", "x");
         assert_eq!(c, HostConfig::default());
+    }
+
+    #[test]
+    fn the_program_that_reaches_a_host() {
+        let text = "Host b-*\n HostName %h.exemple.fr\n Port 2200\n \
+            ProxyCommand \"C:\\Program Files\\connect.exe\" -H p:3128 %h %p %r %n\n";
+        let found = host_config(text, "b-prod").proxy("b-prod", 22, "alice");
+        let command = found.unwrap().unwrap();
+        assert_eq!(command.program, r"C:\Program Files\connect.exe");
+        assert_eq!(
+            command.args,
+            [
+                "-H",
+                "p:3128",
+                "b-prod.exemple.fr",
+                "2200",
+                "alice",
+                "b-prod"
+            ]
+        );
+        let of = |text: &str, host: &str| host_config(text, host).proxy(host, 22, "alice");
+        assert_eq!(of(text, "autre"), Ok(None));
+        assert_eq!(of("ProxyCommand none\nProxyCommand nc\n", "x"), Ok(None));
+        assert_eq!(of("ProxyCommand\n", "x"), Err(Unread));
+        assert_eq!(of("ProxyCommand nc %h | tee\n", "x"), Err(Unread));
+    }
+
+    #[test]
+    fn the_first_of_proxy_jump_and_proxy_command_wins() {
+        let (jump, command) = ("ProxyJump j\n", "ProxyCommand nc %h\n");
+        let of = |text: &str| {
+            let c = host_config(text, "x");
+            (
+                c.proxy_jump.is_some(),
+                c.proxy("x", 22, "").unwrap().is_some(),
+            )
+        };
+        assert_eq!(of(&format!("{jump}{command}")), (true, false));
+        assert_eq!(of(&format!("{command}{jump}")), (false, true));
+        assert_eq!(of(&format!("ProxyCommand none\n{jump}")), (false, false));
+        // (`ProxyJump none` gives no jump: `ssh` still takes the program after it)
+        assert_eq!(of(&format!("ProxyJump none\n{command}")), (true, true));
+        let c = host_config("ProxyCommand nc --auth secret\n", "x");
+        assert!(!format!("{c:?}").contains("secret"));
     }
 
     #[test]

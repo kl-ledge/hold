@@ -615,6 +615,7 @@ impl Core {
         // (no way to go: nothing says whose secret it is, so none is kept, and the line says why)
         let server = match self.route_of(c) {
             Ok(hop) => c.server_by(hop.as_ref()),
+            Err(_) if !c.secret_is_of_its_way() => c.server(),
             Err(refusal) => {
                 if let Some(alert) = session::refusal_alert(&refusal, c) {
                     self.alert_line(&alert.text(), fx);
@@ -647,6 +648,9 @@ impl Core {
     /// The server the secrets of `c` are kept for, by the way it goes now
     /// ([`Connection::server_by`]); `None` when it has none (its bastion gone, a chain).
     fn kept_for(&self, c: &Connection) -> Option<String> {
+        if !c.secret_is_of_its_way() {
+            return Some(c.server());
+        }
         let hop = self.route_of(c).ok()?;
         Some(c.server_by(hop.as_ref()))
     }

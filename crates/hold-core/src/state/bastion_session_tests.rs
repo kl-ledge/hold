@@ -12,7 +12,7 @@ use super::*;
 use crate::remote::connection::SftpAuth;
 use crate::remote::{
     Connection, ConnectionId, ConnectionSettings, MemoryStore, Refusal, RemoteKind, Secret,
-    SecretStore,
+    SecretSlot, SecretStore,
 };
 use crate::settings::Settings;
 
@@ -52,7 +52,7 @@ pub(super) fn behind(bastion: Option<&str>, config: &'static str) -> (Core, Arc<
     let store = Arc::new(MemoryStore::default());
     let env = Env {
         secrets: store.clone(),
-        offered: &[RemoteKind::Sftp],
+        offered: &[RemoteKind::Sftp, RemoteKind::S3],
         ssh_config: Arc::new(move || config.to_string()),
         ..Env::plain()
     };
@@ -750,4 +750,79 @@ fn ctrl_alt_t_never_opens_a_terminal_that_would_go_direct() {
         "Le terminal ne peut pas utiliser la clé du bastion Bastion prod : son chemin contient un \
          caractère que ssh ne lit pas."
     );
+}
+
+/// An S3 connection by `bastion`, its key typed and kept.
+fn bucket(bastion: Option<&str>) -> (Core, ConnectionId, Arc<MemoryStore>) {
+    let (mut core, store) = behind(None, "Host *\n ProxyJump rebond.exemple.fr\n");
+    let mut c = Connection::new(ConnectionId::Saved(0), "photos", RemoteKind::S3);
+    if let ConnectionSettings::S3 {
+        access,
+        access_key_id,
+        ..
+    } = &mut c.settings
+    {
+        *access = crate::remote::connection::S3Access::Keys;
+        *access_key_id = "exemple".into();
+    }
+    c.remember = true;
+    c.bastion = bastion.map(str::to_string);
+    let (id, _) = core
+        .connection_create(c, Some((SecretSlot::SecretKey, Secret::new(PASSWORD))))
+        .unwrap();
+    (core, id, store)
+}
+
+fn at(id: ConnectionId) -> PathBuf {
+    crate::remote::RemoteLocation {
+        kind: RemoteKind::S3,
+        connection: id,
+        path: "/".into(),
+    }
+    .to_path()
+    .unwrap()
+}
+
+#[test]
+fn an_s3_connection_goes_through_the_bastion_chosen() {
+    let (mut core, id, _) = bucket(Some("b1"));
+    core.bastions = crate::remote::Bastions::read(&Settings {
+        bastions: two_bastions(),
+        ..Settings::default()
+    });
+    // (its `ProxyJump` is of every host: the bastion would be behind another)
+    let fx = go(&mut core, at(id));
+    assert!(fx.connect.is_empty(), "a chain, never a direct connection");
+    // chosen and gone: nothing asked of the engine either
+    let (mut core, id, _) = bucket(Some("b9"));
+    assert!(go(&mut core, at(id)).connect.is_empty());
+    // none chosen: directly, whatever ~/.ssh/config says of its hosts
+    let (mut core, id, _) = bucket(None);
+    let fx = go(&mut core, at(id));
+    assert!(fx.connect[0].hop.is_none());
+    let (mut core, id, _) = bucket(Some("b1"));
+    core.env.ssh_config = Arc::new(String::new);
+    let fx = go(&mut core, at(id));
+    let job = given(&fx);
+    assert_eq!(job.hop, "ssh://alice@bastion.exemple.fr:22");
+    assert_eq!(job.secret.as_deref(), Some(PASSWORD), "kept by any way");
+    core.on_remote_open(id, fx.connect[0].attempt, Err(at_bastion(needs())));
+    assert_eq!(
+        question(&core).title,
+        "Se connecter au bastion Bastion prod"
+    );
+}
+
+#[test]
+fn an_s3_key_stays_kept_when_its_bastion_changes_or_goes() {
+    let (mut core, id, store) = bucket(Some("b1"));
+    let kept = store.targets();
+    assert_eq!(kept.len(), 1);
+    for bastion in ["b2", "b9"] {
+        let mut form = core.connection_form(id).unwrap();
+        form["bastion"] = serde_json::json!(bastion);
+        let draft = connection_draft(&form).unwrap();
+        core.connection_apply_form(id, draft, None, false);
+        assert_eq!(store.targets(), kept, "{bastion}");
+    }
 }

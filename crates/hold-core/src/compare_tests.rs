@@ -1043,3 +1043,101 @@ fn the_busy_text_counts_files_read() {
 fn the_refusal_text() {
     assert_eq!(NOT_TWO_FOLDERS, "Comparer marche entre deux dossiers.");
 }
+
+/// The lines of a walk: the left name, the right one, the sign.
+fn met(source: &mut Mem, contents: bool) -> Vec<(Option<String>, Option<String>, Sign)> {
+    let options = Options {
+        contents,
+        ..Options::default()
+    };
+    let mut lines = Vec::new();
+    walk(source, &options, &|| false, &mut |l| lines.push(l));
+    let name = |f: Option<Facts>| f.map(|f| f.name);
+    let mut met: Vec<_> = (lines.into_iter())
+        .map(|l| (name(l.left), name(l.right), l.base))
+        .collect();
+    met.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    met
+}
+
+/// In WSL, `Makefile` and `makefile` are two files: one missing on a side is told.
+#[test]
+fn twins_by_case_meet_one_to_one() {
+    let some = |n: &str| Some(n.to_string());
+    let both = [("Makefile", 5, 1_000), ("makefile", 5, 1_000)];
+    let mut one_missing = Mem::new(&both, &[("makefile", 5, 1_000)]);
+    assert_eq!(
+        met(&mut one_missing, false),
+        [
+            (some("Makefile"), None, Sign::Right),
+            (some("makefile"), some("makefile"), Sign::Equal),
+        ]
+    );
+    // each with its own name, whatever the order of the listings
+    let other_way = [("makefile", 5, 1_000), ("Makefile", 5, 1_000)];
+    let equal = [
+        (some("Makefile"), some("Makefile"), Sign::Equal),
+        (some("makefile"), some("makefile"), Sign::Equal),
+    ];
+    assert_eq!(met(&mut Mem::new(&both, &other_way), false), equal);
+    // another case alone is still the same name
+    let mut windows = Mem::new(&[("Photo.JPG", 5, 1_000)], &[("photo.jpg", 5, 1_000)]);
+    let photo = [(some("Photo.JPG"), some("photo.jpg"), Sign::Equal)];
+    assert_eq!(met(&mut windows, false), photo);
+}
+
+#[test]
+fn twins_by_case_have_their_own_contents() {
+    let both = [("Makefile", 5, 1_000), ("makefile", 5, 1_000)];
+    for (changed, signs) in [
+        ("Makefile", [Sign::Differs, Sign::Equal]),
+        ("makefile", [Sign::Equal, Sign::Differs]),
+    ] {
+        let mut source = Mem::new(&both, &both);
+        source.other_contents.insert(changed.to_string());
+        let met: Vec<Sign> = met(&mut source, true).into_iter().map(|l| l.2).collect();
+        assert_eq!(met, signs, "{changed}");
+    }
+}
+
+/// A file link has the size 0 whatever it leads to: two of them, or one and an empty file, are not
+/// known to be the same.
+#[test]
+fn file_links_are_told_apart_when_asked() {
+    let link = |name: &str| TreeItem {
+        name: name.into(),
+        dir: false,
+        size: 0,
+        modified_ms: T,
+        link: true,
+    };
+    let trees = || {
+        let mut source = Mem::new(&[("vide", 0, T)], &[]);
+        let left = source.left.get_mut("").unwrap();
+        left.extend([link("deux"), link("un")]);
+        let right = source.right.get_mut("").unwrap();
+        let plain = |t: TreeItem| TreeItem { link: false, ..t };
+        right.extend([link("deux"), plain(link("un")), link("vide")]);
+        source
+    };
+    let asked = Options {
+        file_links: true,
+        contents: true,
+        ..Options::default()
+    };
+    let (lines, out) = run(&mut trees(), &asked, &|| false);
+    let said: Vec<_> = lines.iter().map(|l| (path_of(l), l.why)).collect();
+    let one = Some(Why::LinkDiffers);
+    assert_eq!(said, [("un".to_string(), one), ("vide".to_string(), one)]);
+    assert_eq!(out.links_not_entered, 1);
+    // Maj F2 as before
+    let (lines, _) = run(&mut trees(), &Options::default(), &|| false);
+    assert!(lines.iter().all(|l| l.base == Sign::Equal));
+}
+
+/// Two names that cannot be written as text can read the same.
+#[test]
+fn a_name_is_met_once() {
+    let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert_eq!(meet(&names(&["a", "a"]), &names(&["a"])), [Some(0), None]);
+}

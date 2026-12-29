@@ -114,6 +114,17 @@ pub enum Refusal {
         /// `srv-interne.exemple.lan:22`.
         to: String,
     },
+    /// The PC's HTTP proxy, asked for a tunnel to the server, did not give it.
+    AtProxy {
+        /// `proxy.exemple.lan:3128`, never its account; empty when there is none.
+        proxy: String,
+        /// `ftp.exemple.fr:21`.
+        to: String,
+        /// Why.
+        fault: ProxyFault,
+    },
+    /// An active FTP connection through a bastion or a proxy: the server cannot reach the PC.
+    PassiveOnly,
     /// `~/.ssh/config` asks for a chain of bastions: Hold follows one.
     ManyBastions,
     /// The connection's bastion is not in the saved list: nothing was tried.
@@ -121,7 +132,39 @@ pub enum Refusal {
     /// The `ProxyJump` of `~/.ssh/config` does not read, or names what Hold will not hand to
     /// `ssh`: nothing was tried.
     ProxyJumpUnread,
+    /// The `ProxyCommand` of `~/.ssh/config` does not read, or asks what Hold does not do:
+    /// nothing was tried.
+    ProxyCommandUnread,
+    /// The program of the `ProxyCommand` did not start: it is not there.
+    ProxyCommandMissing {
+        /// Its file name (`connect.exe`): never its arguments.
+        program: String,
+    },
+    /// The program of the `ProxyCommand` ended before the server said anything.
+    ProxyCommandEnded {
+        /// Its file name (`connect.exe`): never its arguments.
+        program: String,
+    },
 }
+
+/// Why a proxy gave no tunnel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyFault {
+    /// The PC names no HTTP proxy.
+    Missing,
+    /// It does not answer.
+    Silent,
+    /// It wants an account, or not the one of its address.
+    Account,
+    /// It does not let through to that host or that port.
+    Forbids,
+    /// It does not reach the server; some say it of a port they do not let through.
+    CannotReach,
+}
+
+/// The words for [`Refusal::PassiveOnly`].
+pub const PASSIVE_ONLY: &str = "Avec un bastion ou un proxy, seul le mode passif est possible.";
 
 /// « Ce serveur ne propose pas le chiffrement. » (spec, « Certificats TLS »).
 pub const NO_ENCRYPTION: &str = "Ce serveur ne propose pas le chiffrement.";
@@ -434,8 +477,44 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             to.clone(),
             ".".into(),
         ),
+        Refusal::AtProxy { proxy, to, fault } => {
+            let (before, after) = match fault {
+                ProxyFault::Missing => {
+                    let none = "Aucun proxy HTTP n'est réglé sur ce PC (HTTPS_PROXY).";
+                    return Some(alert(none, String::new(), String::new()));
+                }
+                ProxyFault::Silent => {
+                    return Some(alert("Le proxy ", proxy.clone(), " ne répond pas.".into()));
+                }
+                ProxyFault::Account => {
+                    let after = " demande un compte, ou refuse celui de HTTPS_PROXY.";
+                    return Some(alert("Le proxy ", proxy.clone(), after.into()));
+                }
+                ProxyFault::Forbids => ("n'autorise pas le passage vers", "."),
+                ProxyFault::CannotReach => ("n'arrive pas à joindre", "."),
+            };
+            alert(
+                &format!("Le proxy {proxy} {before} "),
+                to.clone(),
+                after.into(),
+            )
+        }
+        Refusal::PassiveOnly => alert(PASSIVE_ONLY, String::new(), String::new()),
         Refusal::ManyBastions => alert(&many_bastions(&name), String::new(), String::new()),
         Refusal::ProxyJumpUnread => alert(&proxy_jump_unread(&name), String::new(), String::new()),
+        Refusal::ProxyCommandUnread => {
+            alert(&proxy_command_unread(&name), String::new(), String::new())
+        }
+        Refusal::ProxyCommandMissing { program } => alert(
+            &format!("Le programme {}.", program_missing(program)),
+            String::new(),
+            String::new(),
+        ),
+        Refusal::ProxyCommandEnded { program } => alert(
+            &format!("Le programme {}.", program_ended(program)),
+            String::new(),
+            String::new(),
+        ),
         Refusal::BastionGone => alert(
             &format!(
                 "Le bastion de {name} n'existe plus : choisissez-en un autre dans la connexion."
@@ -477,6 +556,13 @@ fn bastion_alert(name: &str, address: &str, refusal: &Refusal) -> Option<Alert> 
         Refusal::KeyNotFound { path } => {
             alert(format!("Clé du bastion {name} introuvable : "), path, "")
         }
+        Refusal::ProxyCommandUnread => alert(proxy_command_unread(name), "", ""),
+        Refusal::ProxyCommandMissing { program } => {
+            alert(not_reached(name, &program_missing(program)), "", "")
+        }
+        Refusal::ProxyCommandEnded { program } => {
+            alert(not_reached(name, &program_ended(program)), "", "")
+        }
         _ => return None,
     })
 }
@@ -499,12 +585,45 @@ pub fn bastion_tried(name: &str, address: &str, refusal: &Refusal) -> Alert {
     }
 }
 
+/// What a bastion or a proxy said no with to one of an open session's connections: it names them
+/// and the server, never the connection.
+pub fn way_refused(refusal: &Refusal) -> String {
+    let alert = match refusal {
+        Refusal::AtBastion {
+            name,
+            address,
+            refusal,
+        } => Some(bastion_tried(name, address, refusal)),
+        refusal => {
+            let any = Connection::new(super::ConnectionId::Typed(0), "", super::RemoteKind::Ftp);
+            refusal_alert(refusal, &any)
+        }
+    };
+    alert.map(|alert| alert.text()).unwrap_or_default()
+}
+
 fn many_bastions(name: &str) -> String {
     format!("~/.ssh/config fait passer {name} par plusieurs bastions : Hold n'en suit qu'un.")
 }
 
 fn proxy_jump_unread(name: &str) -> String {
     format!("Le ProxyJump de {name} dans ~/.ssh/config n'est pas lisible.")
+}
+
+fn proxy_command_unread(name: &str) -> String {
+    format!("Le ProxyCommand de {name} dans ~/.ssh/config n'est pas lisible.")
+}
+
+fn program_missing(program: &str) -> String {
+    format!("{program}, demandé par ~/.ssh/config, est introuvable")
+}
+
+fn program_ended(program: &str) -> String {
+    format!("{program}, demandé par ~/.ssh/config, s'est arrêté avant la connexion")
+}
+
+fn not_reached(bastion: &str, why: &str) -> String {
+    format!("Le bastion {bastion} n'a pas été joint : le programme {why}.")
 }
 
 /// What the person is asked for a secret (« Se connecter à vps-prod »): what did not do, then
@@ -862,6 +981,44 @@ mod tests {
     }
 
     #[test]
+    fn a_proxy_that_gives_no_tunnel_is_named_with_what_it_refused() {
+        let mut c = Connection::new(
+            crate::remote::ConnectionId::Saved(1),
+            "x",
+            crate::remote::RemoteKind::Ftp,
+        );
+        c.name = "ovh-perso".into();
+        let said = |fault| {
+            let refusal = Refusal::AtProxy {
+                proxy: "proxy.exemple.lan:3128".into(),
+                to: "ftp.exemple.fr:50012".into(),
+                fault,
+            };
+            refusal_alert(&refusal, &c).unwrap().text()
+        };
+        assert_eq!(
+            said(ProxyFault::Forbids),
+            "Le proxy proxy.exemple.lan:3128 n'autorise pas le passage vers ftp.exemple.fr:50012."
+        );
+        assert_eq!(
+            said(ProxyFault::CannotReach),
+            "Le proxy proxy.exemple.lan:3128 n'arrive pas à joindre ftp.exemple.fr:50012."
+        );
+        assert_eq!(
+            said(ProxyFault::Silent),
+            "Le proxy proxy.exemple.lan:3128 ne répond pas."
+        );
+        assert_eq!(
+            said(ProxyFault::Missing),
+            "Aucun proxy HTTP n'est réglé sur ce PC (HTTPS_PROXY)."
+        );
+        assert_eq!(
+            refusal_alert(&Refusal::PassiveOnly, &c).unwrap().text(),
+            PASSIVE_ONLY
+        );
+    }
+
+    #[test]
     fn bastion_refusals_say_who() {
         let mut c = vps();
         c.name = "srv-interne".into();
@@ -937,6 +1094,29 @@ mod tests {
             said(&Refusal::ProxyJumpUnread).0,
             "Le ProxyJump de srv-interne dans ~/.ssh/config n'est pas lisible."
         );
+        // the program of a ProxyCommand, for the server then for the bastion
+        let program = || "connect.exe".to_string();
+        for (refusal, server, bastion) in [
+            (
+                Refusal::ProxyCommandUnread,
+                "Le ProxyCommand de srv-interne dans ~/.ssh/config n'est pas lisible.",
+                "Le ProxyCommand de Bastion prod dans ~/.ssh/config n'est pas lisible.",
+            ),
+            (
+                Refusal::ProxyCommandMissing { program: program() },
+                "Le programme connect.exe, demandé par ~/.ssh/config, est introuvable.",
+                "Le bastion Bastion prod n'a pas été joint : le programme connect.exe, demandé par ~/.ssh/config, est introuvable.",
+            ),
+            (
+                Refusal::ProxyCommandEnded { program: program() },
+                "Le programme connect.exe, demandé par ~/.ssh/config, s'est arrêté avant la connexion.",
+                "Le bastion Bastion prod n'a pas été joint : le programme connect.exe, demandé par ~/.ssh/config, s'est arrêté avant la connexion.",
+            ),
+        ] {
+            assert_eq!(said(&refusal).0, server);
+            assert_eq!(said(&at(refusal.clone())).0, bastion);
+            assert_eq!(bastion_tried("Bastion prod", "", &refusal).text(), bastion);
+        }
         // what a window asks, of the bastion as of the server
         for asked in [
             Refusal::NeedsSecret { tried: None },
