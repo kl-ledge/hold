@@ -1,0 +1,29 @@
+{
+  "version": "0.14.0",
+  "features": [
+    {
+      "id": "aplat",
+      "seconds": 19,
+      "title": "Tous les fichiers, sans les dossiers",
+      "text": "Ctrl B réunit dans une seule liste les fichiers d’un dossier et de tous ses sous-dossiers. Copiez-les avec F5 en gardant leurs sous-dossiers, ou renommez-les ensemble avec Ctrl M."
+    },
+    {
+      "id": "connexions",
+      "seconds": 15,
+      "title": "Vos connexions rangées en dossiers",
+      "text": "Créez des dossiers et des sous-dossiers, glissez-y vos connexions ; chacune a maintenant sa page."
+    },
+    {
+      "id": "bastion",
+      "seconds": 15,
+      "title": "Le bastion se choisit en un champ",
+      "text": "Choisissez un bastion connu ou tapez son adresse : Hold le crée. En SFTP, en S3 et en FTP."
+    },
+    {
+      "id": "parametres",
+      "seconds": 9,
+      "title": "Des Paramètres plus lisibles",
+      "text": "Les sections sont rangées par familles et les réglages en cartes."
+    }
+  ]
+}

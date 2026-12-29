@@ -127,6 +127,8 @@ pub fn create_main(
         .zoom_hotkeys_enabled(false)
         // (Tauri's drop handler takes only files: Hold's own takes its place, `drop_in`)
         .disable_drag_drop_handler()
+        // (« Quoi de neuf » at start)
+        .on_web_resource_request(crate::clips::by_range)
         .build()?;
     crate::drop_in::listen(&window);
     // (« Taille de l'interface » before it shows; a later one comes with the snapshots)

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-whats-new-close"
+description = "Enables the whats_new_close command without any pre-configured scope."
+commands.allow = ["whats_new_close"]
+
+[[permission]]
+identifier = "deny-whats-new-close"
+description = "Denies the whats_new_close command without any pre-configured scope."
+commands.deny = ["whats_new_close"]

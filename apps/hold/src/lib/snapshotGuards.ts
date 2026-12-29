@@ -1387,6 +1387,27 @@ function isUpdate(value: unknown): value is UpdateView {
   return VERSIONED_UPDATES.includes(value.state) && typeof value.version === "string";
 }
 
+function isNotes(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.version === "string" &&
+    Array.isArray(value.features) &&
+    value.features.every(
+      (f) => isRecord(f) && typeof f.id === "string" && isCount(f.seconds) && typeof f.title === "string" && typeof f.text === "string",
+    )
+  );
+}
+
+/** « Quoi de neuf »: the page open, or `null`, and the latest notes, or `null`. */
+function isWhatsNew(value: unknown): boolean {
+  if (!isRecord(value) || !(value.latest === null || isNotes(value.latest))) return false;
+  const open = value.open;
+  return (
+    open === null ||
+    (isRecord(open) && (open.from === null || typeof open.from === "string") && Array.isArray(open.notes) && open.notes.every(isNotes))
+  );
+}
+
 /**
  * Whether `value` has the shape of a {@link Snapshot}.
  * @param value - The payload of a `hold://snapshot` event or of `get_snapshot`.
@@ -1408,6 +1429,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.keymap) &&
     value.keymap.every(isBinding) &&
     isUpdate(value.update) &&
+    isWhatsNew(value.whatsNew) &&
     typeof value.prompt === "string" &&
     (value.letters === "quickFilter" || value.letters === "commandLine" || value.letters === "quickJump") &&
     typeof value.functionBar === "boolean" &&

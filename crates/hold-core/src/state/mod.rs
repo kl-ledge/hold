@@ -62,6 +62,7 @@ mod trial;
 mod typed;
 mod unsent;
 mod watch;
+mod whats_new;
 mod windows_account;
 
 #[cfg(test)]
@@ -181,6 +182,8 @@ mod undo_tests;
 #[cfg(test)]
 mod watch_tests;
 #[cfg(test)]
+mod whats_new_tests;
+#[cfg(test)]
 mod window_tests;
 #[cfg(test)]
 mod windows_account_tests;
@@ -279,6 +282,7 @@ pub use tab::View;
 pub use trial::{TrialFailure, TrialJob, TrialView, Tried};
 pub use unsent::{UnsentEdition, UnsentFound, UnsentView};
 pub use watch::WatchJob;
+pub use whats_new::{WhatsNewOpen, WhatsNewView};
 
 pub(crate) use pane::Pane;
 pub(crate) use tab::DirSize;
@@ -906,6 +910,8 @@ pub struct Core {
     pub(crate) env: Env,
     /// Where Hold's own update stands (ADR 0006).
     pub(crate) update: UpdateView,
+    /// « Quoi de neuf »: the page open at start, the version seen.
+    pub(crate) whats_new: whats_new::WhatsNew,
     /// Shift ↑ ↓ under way: they mark (`true`) or unmark, until Shift is let go or another
     /// intent comes.
     pub(crate) mark_run: Option<bool>,
@@ -1040,6 +1046,7 @@ impl Core {
             keymap_overrides: serde_json::Value::Null,
             env,
             update: UpdateView::default(),
+            whats_new: whats_new::WhatsNew::new(settings.last_seen_version.clone()),
             mark_run: None,
             drag: None,
             letters: settings.letters,
@@ -1219,6 +1226,7 @@ impl Core {
             },
             prefs: self.prefs.clone(),
             bastions_folded: self.bastions_folded,
+            last_seen_version: self.whats_new.seen.clone(),
             ..Settings::default()
         };
         self.book.write(&mut settings);

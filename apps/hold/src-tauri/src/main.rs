@@ -9,6 +9,7 @@
 
 mod agents;
 mod app;
+mod clips;
 mod commands;
 mod drop_in;
 mod icons;
@@ -123,6 +124,7 @@ fn main() {
             commands::jumps::quick_filter,
             commands::update::check_for_update,
             commands::update::install_update,
+            commands::whats_new::whats_new_close,
             commands::ops::dialog_submit,
             commands::ops::dialog_edited,
             commands::ops::dialog_format,

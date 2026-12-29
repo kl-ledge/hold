@@ -1122,6 +1122,20 @@
     "state": "ready",
     "version": "0.2.0"
   },
+  "whatsNew": {
+    "open": null,
+    "latest": {
+      "version": "0.2.0",
+      "features": [
+        {
+          "id": "exemple",
+          "seconds": 20,
+          "title": "Une nouveauté",
+          "text": "Ce qu'elle fait, en une phrase."
+        }
+      ]
+    }
+  },
   "prompt": "D:\\Projets\\berth>",
   "letters": "quickFilter",
   "functionBar": true,

@@ -71,6 +71,7 @@ fn main() {
             "quick_filter",
             "check_for_update",
             "install_update",
+            "whats_new_close",
             "dialog_submit",
             "dialog_edited",
             "dialog_format",

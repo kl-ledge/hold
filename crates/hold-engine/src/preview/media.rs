@@ -47,38 +47,86 @@ pub type MediaRespond = Box<dyn FnOnce(Option<MediaAnswer>) + Send>;
 /// always a piece). Of several ranges only the first is read: the WebView asks one at a time.
 /// `None`: not a range of bytes, or not one inside the file (`416`).
 pub fn byte_range(range: Option<&str>, len: u64) -> Option<(u64, u64)> {
-    let (start, end) = match range {
-        None => (0, u64::MAX),
-        Some(header) => {
-            let (unit, ranges) = header.split_once('=')?;
-            if unit.trim() != "bytes" {
-                return None;
-            }
-            let first = ranges.split(',').next()?.trim();
-            let (from, to) = first.split_once('-')?;
-            match (number(from), to) {
-                // (the last `to` bytes)
-                (None, to) if from.is_empty() => {
-                    let last = number(to).filter(|&n| n > 0)?;
-                    (len.saturating_sub(last), u64::MAX)
-                }
-                (Some(start), "") => (start, u64::MAX),
-                (Some(start), to) => (start, number(to)?),
-                (None, _) => return None,
-            }
-        }
+    let asked = match range {
+        None => Span::Between(0, u64::MAX),
+        Some(header) => span(ranges(header)?.split(',').next()?)?,
     };
-    if start >= len || end < start {
-        return None;
-    }
-    let last = end.min(len - 1).min(start + CHUNK - 1);
-    Some((start, last - start + 1))
+    let (start, last) = asked.within(len)?;
+    Some((start, last.min(start + CHUNK - 1) - start + 1))
 }
 
-/// A number in digits only (`parse` alone takes a `+` too).
+/// What to answer of something held whole in memory (a clip of « Quoi de neuf »).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Portion {
+    /// All of it (`200`): no range asked, several, or a header that is not one.
+    Whole,
+    /// Its bytes from `start` to `last`, both included (`206`).
+    Part {
+        /// The first byte.
+        start: u64,
+        /// The last byte.
+        last: u64,
+    },
+    /// The range asked has none of its bytes (`416`).
+    Outside,
+}
+
+/// What the `Range` header `range` asks of something of `len` bytes. Unlike [`byte_range`], it
+/// is never cut short, and a header it cannot follow is ignored, as HTTP has it.
+pub fn portion(range: Option<&str>, len: u64) -> Portion {
+    // (a second range leaves a comma in the first: not a number)
+    let Some(asked) = range.and_then(ranges).and_then(span) else {
+        return Portion::Whole;
+    };
+    match asked.within(len) {
+        Some((start, last)) => Portion::Part { start, last },
+        None => Portion::Outside,
+    }
+}
+
+/// One range, as a header writes it.
+enum Span {
+    /// From a byte to another, included; to the end for `u64::MAX`.
+    Between(u64, u64),
+    /// The last bytes, so many.
+    Last(u64),
+}
+
+impl Span {
+    /// Its first and its last byte in `len` bytes; `None` when it has none there.
+    fn within(self, len: u64) -> Option<(u64, u64)> {
+        let (start, last) = match self {
+            Span::Between(start, last) => (start, last),
+            Span::Last(count) => (len.saturating_sub(count), u64::MAX),
+        };
+        (start < len && start <= last).then(|| (start, last.min(len - 1)))
+    }
+}
+
+/// The ranges of a `Range` header in bytes.
+fn ranges(header: &str) -> Option<&str> {
+    let (unit, ranges) = header.split_once('=')?;
+    (unit.trim() == "bytes").then_some(ranges)
+}
+
+/// Reads `a-b`, `a-` or `-n`; `None` for anything else, an end before its start too.
+fn span(text: &str) -> Option<Span> {
+    let (from, to) = text.trim().split_once('-')?;
+    match (from, to) {
+        ("", count) => number(count).map(Span::Last),
+        (start, "") => Some(Span::Between(number(start)?, u64::MAX)),
+        (start, last) => {
+            let (start, last) = (number(start)?, number(last)?);
+            (start <= last).then_some(Span::Between(start, last))
+        }
+    }
+}
+
+/// A number in digits only (`parse` alone takes a `+` too); one too big for a file is the
+/// biggest there is.
 fn number(text: &str) -> Option<u64> {
     let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-    digits.then(|| text.parse().ok()).flatten()
+    digits.then(|| text.parse().unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]
@@ -156,5 +204,56 @@ mod tests {
             "an empty file has no byte to give"
         );
         assert_eq!(byte_range(Some("bytes=0-"), 0), None);
+    }
+
+    #[test]
+    fn a_range_of_what_is_in_memory_is_answered_to_its_end() {
+        let part = |start, last| Portion::Part { start, last };
+        for (header, wanted) in [
+            ("bytes=0-", part(0, LEN - 1)),
+            ("bytes=0-99", part(0, 99)),
+            ("bytes=100-100", part(100, 100)),
+            ("bytes=5000-", part(5000, LEN - 1)),
+            ("bytes=5000-99999999999999999999999", part(5000, LEN - 1)),
+            ("bytes=-500", part(LEN - 500, LEN - 1)),
+            ("bytes=-99999999999", part(0, LEN - 1)),
+        ] {
+            assert_eq!(portion(Some(header), LEN), wanted, "{header}");
+        }
+    }
+
+    #[test]
+    fn what_is_not_one_range_is_answered_whole() {
+        assert_eq!(portion(None, LEN), Portion::Whole);
+        for header in [
+            "",
+            "0-9",
+            "items=0-9",
+            "bytes=",
+            "bytes=-",
+            "bytes=a-b",
+            "bytes=+1-2",
+            "bytes=1--2",
+            "bytes=10-5",
+            "bytes=0-9, 20-29",
+            "bytes=0-9,",
+        ] {
+            assert_eq!(portion(Some(header), LEN), Portion::Whole, "{header}");
+        }
+    }
+
+    #[test]
+    fn a_range_past_the_end_is_outside() {
+        for header in [
+            format!("bytes={LEN}-"),
+            format!("bytes={LEN}-{}", LEN + 5),
+            "bytes=99999999999999999999999-".into(),
+            "bytes=-0".into(),
+        ] {
+            assert_eq!(portion(Some(&header), LEN), Portion::Outside, "{header}");
+        }
+        for header in ["bytes=0-", "bytes=-5"] {
+            assert_eq!(portion(Some(header), 0), Portion::Outside, "{header}");
+        }
     }
 }

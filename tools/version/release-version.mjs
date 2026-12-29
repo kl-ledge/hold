@@ -1,17 +1,21 @@
 // Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
 // From Berth tools/version/release-version.mjs at 34129a2, adapted for Hold.
 
-// `pnpm release-version <x.y.z>`: sets the version everywhere and prepends a CHANGELOG.md section.
+// `pnpm release-version <x.y.z>`: sets the version everywhere and prepends a CHANGELOG.md section. A final version
+// whose features have no clips of « Quoi de neuf » is refused first; `--no-notes` passes over that.
 // `pnpm release-version --check`: exits 1 if the version spots disagree.
 // It never commits, tags or pushes; it prints those commands.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkFolder } from "../whats-new/check.mjs";
 import { FILES, changelogSection, compareVersions, currentVersion, parseVersion, prependSection, setVersion } from "./version.mjs";
 
-const USAGE = "usage: pnpm release-version <x.y.z> | --check";
+const USAGE = "usage: pnpm release-version <x.y.z> [--no-notes] | --check";
 const CHANGELOG = "CHANGELOG.md";
+const WHATS_NEW = "apps/hold/whats-new";
+const FEATURE = /^feat(?:\([^)]*\))?!?: ./;
 
 function readFiles(root) {
   return Object.fromEntries(Object.values(FILES).map((p) => [p, readFileSync(join(root, p), "utf8")]));
@@ -31,12 +35,24 @@ function lastTag(root, final) {
   }
 }
 
+// What keeps the news of the final version `next` from being released: nothing when all is well.
+function newsProblem(root, next, subjects) {
+  const path = `${WHATS_NEW}/${next}`;
+  if (existsSync(join(root, path))) {
+    const problems = checkFolder(join(root, path));
+    return problems.length ? `${path} is not ready:\n  ${problems.join("\n  ")}\nFix them, or pass --no-notes.` : undefined;
+  }
+  if (!subjects.some((subject) => FEATURE.test(subject))) return undefined;
+  return `${next} has new features but no ${path}.\nFilm their clips there (CONTRIBUTING.md), or pass --no-notes if nobody will see the feature.`;
+}
+
 /**
  * Runs the command against the repo at `root`.
  * @returns {number} the exit code
  */
 export function run(root, args, { log = console.log, error = console.error, date } = {}) {
-  if (args.length !== 1) {
+  const noNotes = args.length === 2 && args[1] === "--no-notes";
+  if ((args.length !== 1 && !noNotes) || args[0] === "--no-notes" || (noNotes && args[0] === "--check")) {
     error(USAGE);
     return 2;
   }
@@ -78,7 +94,8 @@ export function run(root, args, { log = console.log, error = console.error, date
     return 1;
   }
 
-  const tag = lastTag(root, parseVersion(next).pre.length === 0);
+  const final = parseVersion(next).pre.length === 0;
+  const tag = lastTag(root, final);
   let subjects;
   try {
     const range = tag ? [`${tag}..HEAD`] : ["HEAD"];
@@ -87,6 +104,12 @@ export function run(root, args, { log = console.log, error = console.error, date
       .filter(Boolean);
   } catch (e) {
     error(`release-version: git log failed: ${e.stderr || e.message}`);
+    return 1;
+  }
+
+  const problem = final && !noNotes ? newsProblem(root, next, subjects) : undefined;
+  if (problem) {
+    error(`release-version: ${problem}`);
     return 1;
   }
 

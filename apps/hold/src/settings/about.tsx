@@ -1,8 +1,8 @@
 import { version } from "../../package.json";
 import { filesFocus, intents } from "../lib/ipc";
-import type { UpdateView } from "../lib/snapshot";
+import type { UpdateView, WhatsNewNotes } from "../lib/snapshot";
 import { Logo } from "../views/Logo";
-import type { Section } from "./sections";
+import type { Row, Section } from "./sections";
 
 /** What the « Mises à jour » line shows in one state of the update. */
 export interface UpdateLine {
@@ -107,6 +107,30 @@ function UpdateControls({ line }: { line: UpdateLine }) {
   );
 }
 
+/**
+ * The « Quoi de neuf » line: the latest notes' version and titles, and « Revoir », which opens their page again.
+ * @param latest - The notes.
+ * @param open - Opens the page.
+ * @returns The line.
+ */
+function newsRow(latest: WhatsNewNotes, open: () => void): Row {
+  return {
+    id: "news",
+    label: "Quoi de neuf",
+    words: "nouveautés version vidéo",
+    live: true,
+    hint: latest.features.map((f) => f.title).join(" · "),
+    controls: (
+      <>
+        <button type="button" className="hold-set-button" onClick={open}>
+          Revoir
+        </button>
+        <span className="hold-set-note">Hold {latest.version}</span>
+      </>
+    ),
+  };
+}
+
 /** « À propos »: Hold's version and its updates. No setting: nothing to put back, and the bottom line stays empty. */
 export const about: Section = {
   id: "about",
@@ -115,7 +139,7 @@ export const about: Section = {
   lead: "La version de Hold et ses mises à jour.",
   reset: false,
   rest: "",
-  blocks: ({ update }) => {
+  blocks: ({ update, news }) => {
     const line = updateLine(update);
     return [
       {
@@ -140,6 +164,7 @@ export const about: Section = {
             hint: line.hint,
             controls: <UpdateControls line={line} />,
           },
+          ...(news.latest ? [newsRow(news.latest, news.open)] : []),
         ],
       },
     ];

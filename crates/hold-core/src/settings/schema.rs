@@ -242,6 +242,13 @@ pub struct Settings {
     /// The section « Bastions » of Paramètres › Connexions is folded. Not a boolean: it is not.
     #[serde(deserialize_with = "or_default")]
     pub bastions_folded: bool,
+    /// The last version whose news were seen (« Quoi de neuf »). Absent until Hold keeps one;
+    /// anything but a string reads as absent.
+    #[serde(
+        deserialize_with = "or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_seen_version: Option<String>,
     /// The settings lot 6 adds, at the top level of the file: theme, accent, startup,
     /// display, panes, command line.
     #[serde(flatten)]
@@ -331,6 +338,7 @@ impl Default for Settings {
             bastions: serde_json::Value::Null,
             next_bastion_id: serde_json::Value::Null,
             bastions_folded: false,
+            last_seen_version: None,
             prefs: super::prefs::Prefs::default(),
         }
     }
@@ -692,6 +700,30 @@ mod tests {
         assert_eq!(clamped.advanced_names[0], "n0");
         let written = serde_json::to_value(&clamped).unwrap();
         assert_eq!(written["advancedNames"][19], "n19");
+    }
+
+    #[test]
+    fn the_last_seen_version_is_absent_by_default_and_read_leniently() {
+        let json = serde_json::to_value(Settings::default()).unwrap();
+        assert!(json.get("lastSeenVersion").is_none());
+        assert_eq!(json["version"], 3);
+        let read = |doc: Value| {
+            serde_json::from_value::<Settings>(doc)
+                .unwrap()
+                .last_seen_version
+        };
+        assert_eq!(read(serde_json::json!({"version": 3})), None);
+        for written in [Value::Null, serde_json::json!(12)] {
+            let doc = serde_json::json!({"version": 3, "lastSeenVersion": written});
+            assert_eq!(read(doc), None);
+        }
+        let kept = Settings {
+            last_seen_version: Some("0.13.0".to_owned()),
+            ..Settings::default()
+        };
+        let written = serde_json::to_value(&kept).unwrap();
+        assert_eq!(written["lastSeenVersion"], "0.13.0");
+        assert_eq!(read(written).as_deref(), Some("0.13.0"));
     }
 
     #[test]
