@@ -14,7 +14,16 @@ Anyone who can push to `main` and push tags does it the same way:
 
 1. On a branch from `main`: `pnpm release-version X.Y.Z`. Rewrite the new section of `CHANGELOG.md` for the people who use Hold: it becomes the release notes.
 2. Open the pull request `chore: release vX.Y.Z` from a branch `chore/release-vX.Y.Z`. It runs the smoke test too (`Build Windows`: the installer, installed and driven). Once all its checks pass, merge it with `pnpm release-merge <number>`, not with GitHub's button: it merges only if the smoke test, CI and CI Windows ran on the very tree the merge makes, without which nothing can be published. If it refuses because `main` moved, merge `main` into the release branch and wait for the checks again.
-3. Tag the merge commit at once, without waiting for `main`'s checks:
+3. Only if this prints something, the release's own tools changed since the last version, and are tried before the tag:
+
+   ```sh
+   git switch main && git pull
+   git diff --stat "$(git describe --tags --abbrev=0)" -- .github/workflows/release.yml tools/release
+   ```
+
+   Run `gh workflow run release.yml --ref main` and wait for it to pass. It signs the installer with the real key and publishes nothing. If it fails, do not tag: fix it in a pull request from a branch `chore/release-vX.Y.Z-fix`, which runs the smoke test like step 2, merge it the same way, and rehearse again.
+
+4. Tag the merge commit, without waiting for `main`'s checks:
 
    ```sh
    git switch main && git pull
