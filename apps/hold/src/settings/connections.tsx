@@ -54,8 +54,6 @@ const KIND_NAMES: Record<RemoteKind, string> = { smb: "SMB", sftp: "SFTP", ftp: 
 
 /** The name of the row being made, in italics. */
 const NEW_NAME = "Nouvelle connexion";
-/** « Nouveau groupe », before Rust numbers it when taken. */
-const NEW_GROUP = "Nouveau groupe";
 /** The status before « Tester ». */
 const NOT_TESTED = "Pas encore testée.";
 /** Under the cards. */
@@ -925,12 +923,12 @@ export function ConnectionsSection({
     send("connection_place", intents.connectionPlace(id, group, at));
   };
 
-  const addGroup = (after: string | null) => {
+  const addGroup = () => {
     setMenu(null);
     intents
-      .connectionGroupAdd(NEW_GROUP, after)
-      .then((name) => setEditingGroup(name))
-      .catch((error: unknown) => console.error("connection_group_add failed", error));
+      .connectionFolderCreate(null)
+      .then((path) => setEditingGroup(path))
+      .catch((error: unknown) => console.error("connection_folder_create failed", error));
   };
 
   const row = (c: ConnectionView, index: number) => (
@@ -1243,14 +1241,14 @@ export function ConnectionsSection({
         <GroupMenu
           at={menu}
           onClose={() => setMenu(null)}
-          onNew={() => addGroup(menu.full ? menu.group : null)}
+          onNew={addGroup}
           onRename={() => {
             setMenu(null);
             setEditingGroup(menu.group);
           }}
           onRemove={() => {
             setMenu(null);
-            if (menu.group) send("connection_group_remove", intents.connectionGroupRemove(menu.group));
+            if (menu.group) send("connection_folder_remove", intents.connectionFolderRemove(menu.group));
           }}
         />
       )}
@@ -2059,12 +2057,13 @@ function answerLine(answer: FormAnswer): { text: string; spans: Span[] | null } 
 /**
  * A group's title as a field (« Nouveau groupe », « Renommer »; design-ux 7 and qitem-20261227020406-cc6dd0e1): its text
  * selected. Entrée keeps what is typed, or shows the refusal in coral under it, the field staying open; Échap, or leaving
- * it with a name refused, gives back the name it had.
- * @param props - `name`, the group's; `onDone`.
+ * it with a name refused, gives back the name it had. A group in a folder shows and sends its last name only.
+ * @param props - `name`, the group's path; `onDone`.
  * @returns The field.
  */
 export function GroupField({ name, onDone }: { name: string; onDone: () => void }) {
   const ref = useRef<HTMLInputElement>(null);
+  const last = name.slice(name.lastIndexOf("/") + 1);
   const [refusal, setRefusal] = useState<string | null>(null);
   const done = useRef(false);
   useEffect(() => {
@@ -2077,9 +2076,9 @@ export function GroupField({ name, onDone }: { name: string; onDone: () => void 
   };
   const keep = (showRefusal: boolean) => {
     const typed = ref.current?.value ?? "";
-    if (typed.trim() === name) return finish();
+    if (typed.trim() === last) return finish();
     intents
-      .connectionGroupRename(name, typed)
+      .connectionFolderRename(name, typed)
       .then(finish)
       .catch((error: unknown) => {
         if (showRefusal) setRefusal(String(error));
@@ -2092,7 +2091,7 @@ export function GroupField({ name, onDone }: { name: string; onDone: () => void 
         ref={ref}
         className="hold-rename hold-set-rename"
         aria-label="Nom du groupe"
-        defaultValue={name}
+        defaultValue={last}
         onClick={(e) => e.stopPropagation()}
         onBlur={() => !done.current && keep(false)}
         onKeyDown={(e) => {

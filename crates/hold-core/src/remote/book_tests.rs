@@ -239,6 +239,43 @@ fn folders_never_lose_a_connection() {
 }
 
 #[test]
+fn moved_and_merged_folders_keep_every_connection_in_sight() {
+    let mut book = Book::default();
+    for (name, group) in [
+        ("a", "Clients/Prod"),
+        ("b", "Perso"),
+        ("c", "Perso/Archive/prod"),
+        ("d", "Perso/Archive/PROD/Web"),
+    ] {
+        let mut c = sftp(name, "h", "u");
+        c.group = Some(group.into());
+        book.create(c).unwrap();
+    }
+    let held = |book: &Book| {
+        for c in book.connections() {
+            let group = c.group.as_ref().expect("still in a folder");
+            assert!(book.groups().contains(group), "{group}");
+        }
+        assert_eq!(book.displayed().len(), book.connections().len());
+    };
+    let moved = book.folder_move("Clients", Some("Perso/Archive"));
+    assert_eq!(moved.as_deref(), Some("Perso/Archive/Clients"));
+    held(&book);
+    // its « prod » meets the « Prod » one level up, written in another case
+    assert_eq!(
+        book.folder_move("Perso/Archive/Clients/Prod", Some("Perso"))
+            .as_deref(),
+        Some("Perso/Prod")
+    );
+    held(&book);
+    book.folder_remove("Perso/Archive");
+    held(&book);
+    let group = |i: usize| book.connections()[i].group.as_deref();
+    assert_eq!(group(2), Some("Perso/Prod"));
+    assert_eq!(group(3), Some("Perso/Prod/Web"));
+}
+
+#[test]
 fn todays_groups_are_read_as_paths() {
     let settings = Settings {
         connection_groups: json!(["Travail", "travail / Prod", "//", "Vide"]),

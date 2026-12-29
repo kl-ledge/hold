@@ -49,12 +49,12 @@ vi.mock("../lib/ipc", () => ({
     connectionDuplicate: (id: string) => (calls.push(["duplicate", id]), Promise.resolve(duplicated.id)),
     connectionMove: (id: string, by: number) => (calls.push(["move", id, by]), Promise.resolve()),
     connectionPlace: (...a: unknown[]) => (calls.push(["place", ...a]), Promise.resolve()),
-    connectionGroupAdd: (name: string, after: string | null) => (calls.push(["groupAdd", name, after]), Promise.resolve("Nouveau groupe (2)")),
-    connectionGroupRename: (old: string, name: string) => (
-      calls.push(["groupRename", old, name]),
-      name.trim() === "" ? Promise.reject("Indiquez un nom.") : Promise.resolve()
+    connectionFolderCreate: (parent: string | null) => (calls.push(["folderCreate", parent]), Promise.resolve("Nouveau dossier")),
+    connectionFolderRename: (path: string, name: string) => (
+      calls.push(["folderRename", path, name]),
+      name.trim() === "" ? Promise.reject("Indiquez un nom.") : Promise.resolve(name)
     ),
-    connectionGroupRemove: (name: string) => (calls.push(["groupRemove", name]), Promise.resolve()),
+    connectionFolderRemove: (path: string) => (calls.push(["folderRemove", path]), Promise.resolve()),
     connectionTest: (form: unknown, password: unknown) => (calls.push(["test", form, password]), Promise.resolve()),
     connectionTestClear: () => (calls.push(["testClear"]), Promise.resolve()),
     connectionDeleteQuestion: () => Promise.resolve("Supprimer photos (nas) ?"),
@@ -251,7 +251,7 @@ test("the group's menu (design-ux 7): three entries on a group, only « Nouveau 
   fireEvent.contextMenu(screen.getByText("Travail"));
   expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Nouveau groupe", "Renommer", "Supprimer le groupe"]);
   await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Nouveau groupe" })));
-  expect(calls).toContainEqual(["groupAdd", "Nouveau groupe", "Travail"]);
+  expect(calls).toContainEqual(["folderCreate", null]);
   fireEvent.contextMenu(screen.getByText("depot").closest("[role=option]")!);
   expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Nouveau groupe"]);
 });
@@ -266,6 +266,17 @@ test("renaming a group: Entrée with a refused name shows the refusal and stays;
   expect(screen.getByText("Indiquez un nom.")).toBeTruthy();
   fireEvent.keyDown(field, { key: "Escape" });
   expect(screen.queryByRole("textbox", { name: "Nom du groupe" })).toBeNull();
+});
+
+test("renaming a nested folder sends its path and its last name only", async () => {
+  await shown({ view: { ...connections, groups: ["Travail", "Travail/Prod"] } });
+  fireEvent.contextMenu(screen.getByText("Travail/Prod"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Renommer" }));
+  const field = screen.getByRole("textbox", { name: "Nom du groupe" });
+  expect(field).toHaveProperty("value", "Prod");
+  fireEvent.change(field, { target: { value: "Recette" } });
+  await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
+  expect(calls).toContainEqual(["folderRename", "Travail/Prod", "Recette"]);
 });
 
 test("the drives' window's F4 opens the connection, then says it went", async () => {

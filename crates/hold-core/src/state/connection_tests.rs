@@ -31,7 +31,7 @@ fn sftp(name: &str, host: &str) -> Connection {
 }
 
 /// A state on `settings`, with a store in memory the test can look into.
-fn core_with(settings: Settings) -> (Core, Arc<MemoryStore>) {
+pub(super) fn core_with(settings: Settings) -> (Core, Arc<MemoryStore>) {
     let store = Arc::new(MemoryStore::default());
     let env = Env {
         secrets: store.clone(),
@@ -372,23 +372,40 @@ fn groups_and_order_follow_the_intents() {
         list.into_iter().map(|c| c.name).collect()
     };
     assert_eq!(names(&core), ["b", "a"]);
-    assert_eq!(
-        core.connection_group_add("TRAVAIL", None).unwrap(),
-        "Nouveau dossier"
-    );
-    assert_eq!(
-        core.connection_group_add("travail", None).unwrap(),
-        "Nouveau dossier (2)"
-    );
-    core.connection_group_remove("Nouveau dossier (2)");
+    assert_eq!(core.connection_folder_create(None), "Nouveau dossier");
+    assert_eq!(core.connection_folder_create(None), "Nouveau dossier (2)");
+    core.connection_folder_remove("Nouveau dossier (2)");
     assert!(core.connection_place(b, Some("TRAVAIL"), 0));
     assert_eq!(names(&core), ["a", "b"], "those without a group first");
-    core.connection_group_rename("TRAVAIL", "CLIENTS").unwrap();
+    let renamed = core.connection_folder_rename("TRAVAIL", "CLIENTS");
+    assert_eq!(renamed, Ok("CLIENTS".into()));
     assert_eq!(
         core.connection(b).unwrap().group.as_deref(),
         Some("CLIENTS")
     );
-    core.connection_group_remove("CLIENTS");
+    assert_eq!(
+        core.connection_folder_rename("CLIENTS", " "),
+        Err("Indiquez un nom.".into())
+    );
+    assert_eq!(
+        core.connection_folder_create(Some("CLIENTS")),
+        "CLIENTS/Nouveau dossier"
+    );
+    assert_eq!(
+        core.connection_folder_move("CLIENTS", Some("Nouveau dossier")),
+        Some("Nouveau dossier/CLIENTS".into())
+    );
+    assert_eq!(
+        core.connection(b).unwrap().group.as_deref(),
+        Some("Nouveau dossier/CLIENTS")
+    );
+    assert_eq!(
+        core.connection_folder_move("Nouveau dossier", Some("Nouveau dossier/CLIENTS")),
+        None,
+        "not inside itself"
+    );
+    core.connection_folder_remove("Nouveau dossier/CLIENTS");
+    core.connection_folder_remove("Nouveau dossier");
     assert_eq!(core.connection(b).unwrap().group, None);
     assert_eq!(core.connection(a).unwrap().group, None);
 }

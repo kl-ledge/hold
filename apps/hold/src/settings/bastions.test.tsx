@@ -94,8 +94,8 @@ const view: ConnectionsView = {
   sessions: [],
   trial: null,
   bastions: [
-    { id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", usedBy: ["c2"] },
-    { id: "b2", name: "Bastion test", address: "alice@198.51.100.7:2222", usedBy: [] },
+    { id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", auth: "key", usedBy: ["c2"] },
+    { id: "b2", name: "Bastion test", address: "alice@198.51.100.7:2222", auth: "password", usedBy: [] },
   ],
   bastionsFolded: false,
   bastionTrial: null,
@@ -423,7 +423,7 @@ test("added from the field: the connection's draft stays, the bastion is chosen;
   await type("Adresse", "alice@203.0.113.20", adding());
   await click(button("Ajouter", adding()));
   expect(last("create")).toEqual(["create", { name: "Bastion client", address: "alice@203.0.113.20", auth: "agent", key: "", remember: true }, null]);
-  const three = [...view.bastions, { id: "b3", name: "Bastion client", address: "alice@203.0.113.20", usedBy: [] }];
+  const three = [...view.bastions, { id: "b3", name: "Bastion client", address: "alice@203.0.113.20", auth: "agent" as const, usedBy: [] }];
   await now({ bastions: three });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(field());
@@ -605,7 +605,7 @@ test("no bastion: « Aucun bastion » and « Ajouter… », which opens the new 
   await click(button("Ajouter", adding()));
   // (shown before the snapshot has it)
   expect(screen.getByLabelText("Nom")).toHaveProperty("value", "Bastion client");
-  await now({ bastions: [{ id: "b3", name: "Bastion client", address: "alice@203.0.113.20", usedBy: [] }] });
+  await now({ bastions: [{ id: "b3", name: "Bastion client", address: "alice@203.0.113.20", auth: "agent", usedBy: [] }] });
   expect(within(bastions()!).getByRole("option").getAttribute("aria-selected")).toBe("true");
   delete bastionForms.b3;
 });

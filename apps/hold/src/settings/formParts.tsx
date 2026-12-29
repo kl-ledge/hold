@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import type { Alert } from "../lib/snapshot";
+import type { Alert, SshAuth } from "../lib/snapshot";
 import { Check, Segmented } from "./controls";
 
 /** « Mot de passe » while Windows keeps one for the account (mockup `Reglages.dc.html`, scene smb; design-ux m-l). */
@@ -16,8 +16,7 @@ export interface HostKey {
   help: string;
 }
 
-/** How SSH signs in, to a server or to a bastion. */
-export type SshAuth = "agent" | "key" | "password";
+export type { SshAuth };
 
 /**
  * An alert line as text.

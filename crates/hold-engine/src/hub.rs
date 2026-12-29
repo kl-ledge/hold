@@ -998,6 +998,16 @@ impl Hub {
         Some(answer)
     }
 
+    /// A bastion made from its address alone: added and written as [`Self::bastion_create`].
+    pub fn bastion_create_from(&self, address: String) -> Option<hold_core::state::BastionAnswer> {
+        let answer =
+            self.ask(move |core| (core.bastion_create_from(&address), Effects::default()))?;
+        if answer.id.is_some() {
+            self.settings_save_now();
+        }
+        Some(answer)
+    }
+
     /// An intent that answers: queued after those sent before it, applied, and its answer
     /// given back once it is. `None` if the hub went meanwhile. Never call it from an intent.
     pub fn ask<T: Send + 'static>(

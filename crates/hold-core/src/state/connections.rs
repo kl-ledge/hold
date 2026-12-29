@@ -572,33 +572,30 @@ impl Core {
         self.book.place(id, group, index)
     }
 
-    /// « Nouveau dossier » at the root; returns its path as made. The name and the group
-    /// asked for are not used.
-    ///
-    /// # Errors
-    ///
-    /// None.
-    pub fn connection_group_add(
-        &mut self,
-        _name: &str,
-        _after: Option<&str>,
-    ) -> Result<String, String> {
-        Ok(self.book.folder_create(None))
+    /// « Nouveau dossier » in `parent` (`None`: the root), numbered when taken; returns its
+    /// path.
+    pub fn connection_folder_create(&mut self, parent: Option<&str>) -> String {
+        self.book.folder_create(parent)
     }
 
-    /// « Renommer » a folder.
+    /// « Renommer » the folder `path` to `name`, its name alone; returns its new path.
     ///
     /// # Errors
     ///
     /// The refusal under the field.
-    pub fn connection_group_rename(&mut self, old: &str, new: &str) -> Result<(), String> {
-        (self.book.folder_rename(old, new)).map_err(|e| e.text)?;
-        Ok(())
+    pub fn connection_folder_rename(&mut self, path: &str, name: &str) -> Result<String, String> {
+        self.book.folder_rename(path, name).map_err(|e| e.text)
+    }
+
+    /// « Déplacer vers… »: the folder `path` into `parent` (`None`: the root); returns its new
+    /// path, `None` when refused.
+    pub fn connection_folder_move(&mut self, path: &str, parent: Option<&str>) -> Option<String> {
+        self.book.folder_move(path, parent)
     }
 
     /// « Supprimer le dossier »: what is inside goes up to its parent.
-    pub fn connection_group_remove(&mut self, name: &str) {
-        self.book.folder_remove(name);
+    pub fn connection_folder_remove(&mut self, path: &str) {
+        self.book.folder_remove(path);
     }
 
     /// Keeps `secret` for connection `id` in the store; Windows' refusal, or that of a connection

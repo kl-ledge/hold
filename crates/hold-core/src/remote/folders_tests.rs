@@ -50,10 +50,11 @@ fn renaming_carries_what_is_inside_and_refuses_with_the_spec_texts() {
         "Un nom de dossier ne peut pas contenir /."
     );
     assert_eq!(refused(&mut f, "b"), "Un dossier porte déjà ce nom.");
-    assert!(
-        f.rename("Clients", "CLIENTS").is_ok(),
-        "its own name, another case"
-    );
+    // its own name, another case
+    let moved = f.rename("Clients", "CLIENTS").unwrap();
+    assert_eq!(f.all(), ["CLIENTS", "CLIENTS/x", "AB", "B"]);
+    assert_eq!(moved.of("Clients"), Some(Some("CLIENTS")));
+    assert_eq!(moved.of("Clients/x"), Some(Some("CLIENTS/x")));
 }
 
 #[test]
