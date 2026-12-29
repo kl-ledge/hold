@@ -8,7 +8,8 @@
 //
 // A story exports `state`, a state of tools/render/states.cjs (its `size` is the window's), and a default function given:
 // - `page`, the window, drawn; `wait(ms)`;
-// - `shot`, the camera: `start(at, caption)` begins the clip, `look(at)` glides, `caption(text)` says the step;
+// - `shot`, the camera: `start(at, caption)` begins the clip, `look(at)` glides, `caption(text)` says the step,
+//   `still()` takes the still picture there and not from the clip's first image;
 // - `pointer`, the mouse seen in the clip: `park(x, y)`, `to`, `over`, `click`;
 // - `bridge`, Rust's side: `on(command, answer)` answers what the views ask; `publish(next)` hands over the next snapshot.
 // The clip ends with the function. One short sentence a step, 1.5 s to read it plus 0.5 s per five words; it covers nothing it
@@ -51,6 +52,27 @@ async function installCursor(page) {
       document.documentElement.append(arrow);
       const place = (e) => (arrow.style.transform = `translate(${e.clientX - 2}px,${e.clientY - 1.5}px)`);
       window.addEventListener("mousemove", place, true);
+      // (a drag and drop of the page moves no mouse)
+      window.addEventListener("dragover", place, true);
+      // (nor does a screencast show what is dragged, which Windows draws under the pointer)
+      window.addEventListener("dragstart", (e) => {
+        const box = e.target.getBoundingClientRect();
+        const ghost = e.target.cloneNode(true);
+        ghost.removeAttribute("data-id");
+        ghost.removeAttribute("data-drop");
+        ghost.style.cssText = `position:fixed;left:0;top:0;width:${box.width}px;height:${box.height}px;opacity:.85;border-radius:8px;background:#3a3630;z-index:2147483645;pointer-events:none`;
+        const [x, y] = [e.clientX - box.x, e.clientY - box.y];
+        const follow = (e) => (ghost.style.transform = `translate(${e.clientX - x}px,${e.clientY - y}px)`);
+        follow(e);
+        e.target.parentElement.append(ghost);
+        window.addEventListener("dragover", follow, true);
+        const end = () => {
+          ghost.remove();
+          window.removeEventListener("dragover", follow, true);
+          for (const over of ["drop", "dragend"]) window.removeEventListener(over, end, true);
+        };
+        for (const over of ["drop", "dragend"]) window.addEventListener(over, end, true);
+      });
       window.addEventListener(
         "mousedown",
         (e) => {
@@ -194,7 +216,7 @@ class Shot {
     this.inside = inside && (await boxOf(inside));
     await this.draw(text, 0);
   }
-  /** Begins the clip on `at`, its first caption already there: the still picture is this image. */
+  /** Begins the clip on `at`, its first caption already there: the still picture is this image, unless `still` takes another. */
   async start(at, text, where) {
     this.frame = await this.place(at);
     this.first = this.frame;
@@ -219,6 +241,10 @@ class Shot {
     await this.draw(null, ms);
     await sleep(ms + 60);
   }
+  /** The still picture is what the clip shows now. */
+  still() {
+    this.picture = { file: this.frames.at(-1).file, ...this.frame };
+  }
   /** Ends the clip and writes `<to>.webm` and `<to>.webp`. */
   async stop(to) {
     if (!this.cdp) throw new Error("the story never called shot.start");
@@ -228,6 +254,7 @@ class Shot {
     await sleep(200);
     const { frames, first } = this;
     if (frames.length === 0) throw new Error("the browser gave no image");
+    const picture = this.picture ?? { file: frames[0].file, ...first };
     // a frame comes when the page changes: each is held until the next one
     const lines = frames.map(({ file, t }, i) => `file '${file}'\nduration ${Math.max(0.001, (frames[i + 1]?.t ?? end) - t).toFixed(4)}`);
     writeFileSync(join(this.dir, "list.txt"), lines.concat(`file '${frames.at(-1).file}'`).join("\n"));
@@ -239,8 +266,8 @@ class Shot {
     const ffmpeg = (...args) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { stdio: "inherit" });
     const vp9 = ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "34", "-row-mt", "1", "-pix_fmt", "yuv420p", "-an"];
     ffmpeg("-f", "concat", "-safe", "0", "-i", join(this.dir, "list.txt"), "-vf", `fps=30,${crop}`, "-t", length, ...vp9, ...bare, `${to}.webm`);
-    const still = `crop=${FRAME.w}:${FRAME.h}:${first.x}:${first.y}`;
-    ffmpeg("-i", frames[0].file, "-vf", still, "-frames:v", "1", "-c:v", "libwebp", "-quality", "90", ...bare, `${to}.webp`);
+    const still = `crop=${FRAME.w}:${FRAME.h}:${picture.x}:${picture.y}`;
+    ffmpeg("-i", picture.file, "-vf", still, "-frames:v", "1", "-c:v", "libwebp", "-quality", "90", ...bare, `${to}.webp`);
     // images per 2 s of the story: where the page was slow to draw
     const per = Array.from({ length: Math.ceil(Number(length) / 2) }, () => 0);
     for (const { t } of frames) per[Math.min(per.length - 1, Math.floor((t - frames[0].t) / 2))]++;
@@ -283,10 +310,11 @@ try {
   const bridge = {
     /** What `command` answers: `answer(args)`, its result given back to the views. */
     on: (command, answer) => void answers.set(command, answer),
-    /** The next snapshot: another state's, by its name, or what changes in this one: `(snapshot) => ({ connections })`. */
+    /** The next snapshot: another state's, by its name (its rows too), or what changes in this one: `(snapshot) => ({ connections })`. */
     publish: async (next) => {
-      snapshot = typeof next === "string" ? sceneOf(stateOf(next)).snapshot : { ...snapshot, ...next(snapshot) };
-      await page.evaluate((s) => window.__holdPublish(s), snapshot);
+      const scene = typeof next === "string" ? sceneOf(stateOf(next)) : { snapshot: { ...snapshot, ...next(snapshot) } };
+      snapshot = scene.snapshot;
+      await page.evaluate(([s, rows]) => window.__holdPublish(s, rows), [snapshot, scene.served]);
     },
   };
   await page.exposeFunction("__holdStory", async (command, args) => {

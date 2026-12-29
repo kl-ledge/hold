@@ -255,7 +255,7 @@ function sceneOf(shot) {
 
 /**
  * A browser context where the built views find the fake bridge and the pictures of a state.
- * `window.__holdPublish(snapshot)` publishes a later snapshot, as Rust does; `window.__holdStory(cmd, args)`, when the page
+ * `window.__holdPublish(snapshot, served)` publishes a later snapshot, as Rust does, and its rows if they changed; `window.__holdStory(cmd, args)`, when the page
  * has it, is asked first what a command answers: `{ value }`, or nothing for the bridge's own answer.
  * @param browser - Chromium.
  * @param base - The server's address.
@@ -281,8 +281,9 @@ async function openContext(browser, base, shot, { theme, scale = 2 }) {
       const handlers = new Map();
       const listening = {};
       window.__holdEmit = (event, payload) => (listening[event] ?? []).forEach((id) => handlers.get(id)?.({ event, id, payload }));
-      window.__holdPublish = (next) => {
+      window.__holdPublish = (next, pages) => {
         snap = next;
+        served = pages ?? served;
         window.__holdEmit("hold://snapshot", next);
       };
       window.__TAURI_INTERNALS__ = {
