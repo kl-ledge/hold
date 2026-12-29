@@ -45,10 +45,14 @@ pub enum Jump {
 
 /// The `~/.ssh/config` of `home`, empty when missing or unreadable. A byte that is not UTF-8
 /// (a Windows-1252 accent in a comment) is replaced, never a reason to drop the file: its
-/// `ProxyJump` would be lost, and the connection made directly.
+/// `ProxyJump` would be lost, and the connection made directly. Nor is the byte order mark some
+/// Windows editors put first, which would hide the first line.
 pub fn read(home: &Path) -> String {
     std::fs::read(home.join(".ssh").join("config"))
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map(|bytes| {
+            let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+            String::from_utf8_lossy(bytes).into_owned()
+        })
         .unwrap_or_default()
 }
 
@@ -276,6 +280,23 @@ Match host other
             Some(Jump::One { .. })
         ));
         assert_eq!(read(&home), "", "missing: empty");
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_first_line() {
+        let home = std::env::temp_dir().join(format!("hold-ssh-config-bom-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(
+            home.join(".ssh").join("config"),
+            "\u{feff}ProxyJump rebond.exemple.fr\n",
+        )
+        .unwrap();
+        let text = read(&home);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(matches!(
+            host_config(&text, "srv").proxy_jump,
+            Some(Jump::One { .. })
+        ));
     }
 
     #[test]
