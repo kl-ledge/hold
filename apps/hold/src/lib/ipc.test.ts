@@ -187,6 +187,19 @@ test("saving a side is asked once the intents sent before it are in Hold's queue
   spy.mockRestore();
 });
 
+test("a connections' folder is removed once the intents sent before it are in Hold's queue: a connection dropped in it first", async () => {
+  const queued: (() => void)[] = [];
+  const spy = vi.spyOn(order, "afterIntents").mockImplementation((then) => void queued.push(then));
+  invoke.mockResolvedValueOnce(undefined);
+  const removing = ipc.intents.connectionFolderRemove("Travail/Production");
+  await new Promise((r) => setTimeout(r));
+  expect(invoke).not.toHaveBeenCalled();
+  queued.forEach((then) => then());
+  await removing;
+  expect(invoke).toHaveBeenCalledWith("connection_folder_remove", { path: "Travail/Production" });
+  spy.mockRestore();
+});
+
 test("drag and drop (lot 8) asks with the core's own shapes, and a hint that is not one is refused", async () => {
   const keys = { ctrl: true, shift: false, alt: false };
   invoke.mockResolvedValueOnce({ kind: "will", effect: "copy", label: "Copier dans Projets" });
