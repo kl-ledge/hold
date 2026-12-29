@@ -1,6 +1,6 @@
 # Quoi de neuf : présenter les nouveautés après une mise à jour
 
-Date : 2026-12-29 · État : **validée par le propriétaire le 2026-12-29.** Rien n'est codé. Plan : [`docs/plans/2026-12-29-hold-quoi-de-neuf.md`](../plans/2026-12-29-hold-quoi-de-neuf.md).
+Date : 2026-12-29 · État : **validée par le propriétaire le 2026-12-29.** Codée, sort avec la 0.14.0. Rien n'a été essayé à la main sous Windows : l'essai automatique de l'application installée ouvre la page, lit un clip, clique sur sa barre et la ferme. Plan : [`docs/plans/2026-12-29-hold-quoi-de-neuf.md`](../plans/2026-12-29-hold-quoi-de-neuf.md).
 
 Maquette : [`docs/mockups/quoi-de-neuf/index.html`](../mockups/quoi-de-neuf/index.html), cliquable, à ouvrir dans un navigateur. Modèles, livrés : la page « What's up ? » de Ledge pour la forme et les clips **(P)** (`docs/whats-up/README.md` et `apps/desktop/src/whats-up/` de `kl-ledge/ledge`), la fenêtre « Quoi de neuf » de Berth pour la dernière version vue.
 
@@ -83,7 +83,7 @@ Un dossier par version, `apps/hold/whats-new/<x.y.z>/` : `notes.json`, et pour c
 
 `seconds` est la durée du clip, écrite par l'outil de tournage : la liste et l'en-tête la montrent avant que la vidéo soit chargée.
 
-**Les premiers clips vont dans le dossier de la version qui sort avec ce lot**, et non dans `0.12.0` : une personne déjà installée n'a pas de `lastSeenVersion` et ne voit que les notes les plus récentes. Rangés sous 0.12.0, le bastion et la comparaison avec un serveur ne s'ouvriraient jamais seuls si la version qui sort a ses propres notes. Le plan suppose `0.13.0` ; le propriétaire fixe le numéro, et le dossier est renommé avec lui. Ces clips sont filmés dans les vraies vues, celui du bastion en dernier : la refonte de Paramètres › Connexions, à l'étude, change cet écran. Ceux de la maquette viennent des maquettes, pour l'exemple.
+**Les premiers clips sont ceux de la 0.14.0**, la version qui sort avec ce lot : la vue à plat, les connexions en dossiers, le bastion en un champ, les Paramètres. Une personne déjà installée n'a pas de `lastSeenVersion` et ne voit que les notes les plus récentes : ce qui est sorti avant (le bastion et la comparaison avec un serveur, 0.12.0) n'a donc pas de notes, elles ne s'ouvriraient jamais seules. Les clips sont filmés dans les vraies vues ; ceux de la maquette viennent des maquettes, pour l'exemple.
 
 ## La release
 

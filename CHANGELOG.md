@@ -4,12 +4,15 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
-The settings are laid out anew, connections are kept in nested folders, S3 and FTP connections can go through an SSH bastion, FTP through the PC's proxy too, and agents compare folders, find duplicates, test archives and use the colour tags.
+After an update, Hold shows what is new in short clips. Ctrl B shows the files of a folder and of all its subfolders in one list. The settings are laid out anew, connections are kept in nested folders, S3 and FTP connections can go through an SSH bastion, FTP through the PC's proxy too, and agents compare folders, find duplicates, test archives and use the colour tags.
 
-Tried: the tests on Linux and on Windows, some of them on a real disk. S3 and FTP through a real OpenSSH bastion, in containers. Not tried with a real agent, on a real WSL folder, nor with OneDrive; nor a bucket or an FTP server behind a bastion or a proxy by hand in Hold's window. The new settings and connections were compared with their mockup in pictures of the built views, not used by hand in Hold's window.
+Tried: the tests on Linux and on Windows, some of them on a real disk. S3 and FTP through a real OpenSSH bastion, in containers. Not tried with a real agent, on a real WSL folder, nor with OneDrive; nor a bucket or an FTP server behind a bastion or a proxy by hand in Hold's window. The new settings and connections were compared with their mockup in pictures of the built views, not used by hand in Hold's window. « Quoi de neuf » was opened and played by the smoke test, not by hand. The Ctrl B list was not tried by hand either, nor on OneDrive or a slow share.
 
 ### Features
 
+- « Quoi de neuf »: at the first start after an update, a page shows one short clip for each new feature, once. « Revoir » in Paramètres › À propos opens it again. Never at a first install; the clips are in Hold, nothing is downloaded
+- Ctrl B gathers in one list the files of a folder and of all its subfolders, with their path; Ctrl B again goes back to the folder
+- F5 and F6 from that list can keep the subfolders, with one Ctrl Z for the whole; Ctrl M renames files of different folders together, each in its own
 - Paramètres: the sections are grouped by family, and the settings of a page sit in cards. No setting changes
 - Paramètres › Connexions: a list over the whole width, filtered as you type, and a page for each connection
 - connections are kept in folders and subfolders: « Nouveau dossier », a folder's menu, or dragging. Removing a folder removes no connection: what it holds goes up one level. The connections' folders show in the drives' menu and the sidebar too
@@ -26,6 +29,7 @@ Tried: the tests on Linux and on Windows, some of them on a real disk. S3 and FT
 
 ### Known limits
 
+- a copy from the Ctrl B list that was cut goes on with the subfolder it was in only: press F5 again for the next ones
 - SMB goes through no bastion; a `ProxyJump` of `~/.ssh/config` is not followed for S3 nor FTP: the bastion is chosen in the connection
 - agents: a tag an agent changes is not undone by Ctrl Z nor in the « Agents » panel; the agent is told the tags before
 - agents: the symbolic links of WSL may not be known as links when two folders are compared
