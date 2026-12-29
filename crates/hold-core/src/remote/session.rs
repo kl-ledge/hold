@@ -510,9 +510,21 @@ pub fn secret_asked(name: &str, slot: SecretSlot, in_form: bool) -> String {
 }
 
 /// « Première connexion à vps-prod : ouvrez-la dans le volet pour vérifier son empreinte. »,
-/// when « Tester » meets a server whose key is not known yet: it trusts nothing itself.
-pub fn tried_host_new(name: &str) -> String {
-    format!("Première connexion à {name} : ouvrez-la dans le volet pour vérifier son empreinte.")
+/// when « Tester » meets a server whose key is not known yet: it trusts nothing itself. A
+/// connection not `saved` yet is to be created first ([`open_it`]).
+pub fn tried_host_new(name: &str, saved: bool) -> String {
+    let open = open_it(saved);
+    format!("Première connexion à {name} : {open} pour vérifier son empreinte.")
+}
+
+/// « ouvrez-la dans le volet », after « créez-la » for a connection not `saved` yet:
+/// « Ouvrir dans le volet » is greyed until « Créer ».
+fn open_it(saved: bool) -> &'static str {
+    if saved {
+        "ouvrez-la dans le volet"
+    } else {
+        "créez-la, puis ouvrez-la dans le volet"
+    }
 }
 
 /// « L'empreinte de vps-prod a changé : Hold ne s'est pas connecté. »
@@ -522,9 +534,10 @@ pub fn tried_key_changed(name: &str) -> String {
 
 /// « Première connexion à hebergeur-perso : ouvrez-la dans le volet pour vérifier son
 /// certificat. », when « Tester » meets a certificate Windows refuses and none was trusted for
-/// the connection (design-ux, acceptance 1.7).
-pub fn tried_cert_new(name: &str) -> String {
-    format!("Première connexion à {name} : ouvrez-la dans le volet pour vérifier son certificat.")
+/// the connection (design-ux, acceptance 1.7); not `saved` yet, as [`tried_host_new`].
+pub fn tried_cert_new(name: &str, saved: bool) -> String {
+    let open = open_it(saved);
+    format!("Première connexion à {name} : {open} pour vérifier son certificat.")
 }
 
 /// « Le certificat de hebergeur-perso a changé : Hold ne s'est pas connecté. », when the
