@@ -4,13 +4,14 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
-Agents compare folders and find duplicates.
+Agents compare folders, find duplicates, test archives and use the colour tags.
 
 Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried with a real agent, on a real WSL folder, nor with OneDrive.
 
 ### Features
 
 - agents: `compare_folders` compares two folders, by size and date, or by contents if asked; `find_duplicates` finds the files with the same content and the room to gain, and removes nothing. Both go on in Hold when they last longer than a call. An agent already open must be started again after the update
+- agents: `test_archive` reads whole archives and says whether they are good, or what the format does not let it prove; `tags` reads the colour tags, and adds or takes them off when asked
 
 ### Fixes
 
@@ -18,6 +19,7 @@ Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried
 
 ### Known limits
 
+- agents: a tag an agent changes is not undone by Ctrl Z nor in the « Agents » panel; the agent is told the tags before
 - agents: the symbolic links of WSL may not be known as links when two folders are compared
 
 ## 0.13.0 - 2026-12-29

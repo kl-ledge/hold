@@ -9,7 +9,7 @@ use std::sync::Arc;
 use hold_core::agents::protocol::{
     FilesReply, FolderReply, Item, NamesReply, OnClash, OperationReply, Reply, Request, StatusReply,
 };
-use hold_core::ops::{CheckFailed, LeftOut, OpId};
+use hold_core::ops::{CheckFailed, LeftOut, OpId, Tested};
 use hold_core::path;
 use hold_core::search::{Advanced, ContentRule, DateRule, Places, SizeRule};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
@@ -33,12 +33,14 @@ mod organize;
 mod pick;
 mod rename_many;
 mod sizes;
+mod tags;
 
 use lookup::{CompareArgs, DuplicatesArgs};
 use organize::OrganizeArgs;
 use pick::Told;
 use rename_many::RenameManyArgs;
 use sizes::FolderSizesArgs;
+use tags::TagsArgs;
 
 /// The most items of a result, and how many without a `limit`.
 const MOST: u32 = 200;
@@ -59,6 +61,7 @@ const NO_BIN: &str =
 const NO_REDO: &str = "An undo cannot be undone.";
 /// Its number may be worth nothing: to Hold, a new connection is another agent.
 const LOST: &str = "It was started, but Hold did not say where it stands; if the connection was cut, operation does not know its number any more. Do not start it again before you looked: at what is in the folder, or by asking the person to look in the Agents panel of Hold.";
+const NOTHING_DONE: &str = "It only reads: there is nothing to undo.";
 const FOR_GOOD: &str = "Once done, it cannot be undone.";
 
 /// The MCP server.
@@ -297,6 +300,18 @@ struct ExtractArgs {
     #[serde(default)]
     on_conflict: Clash,
     /// Seconds to wait for its end, or for a question to the person, 60 at most; 0 answers at once.
+    #[serde(default = "short")]
+    #[schemars(range(max = 60))]
+    wait_s: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TestArgs {
+    /// Absolute paths of the archives (zip, 7z, rar, tar.gz…).
+    #[schemars(length(min = 1, max = 10000))]
+    archives: Vec<String>,
+    /// Seconds to wait for its end; 0 answers at once.
     #[serde(default = "short")]
     #[schemars(range(max = 60))]
     wait_s: u32,
@@ -739,6 +754,41 @@ impl Server {
     }
 
     #[tool(
+        description = "Reads whole archives and compares them with what was packed, writing nothing, as before removing the originals: errors names what is damaged. The state done alone proves that they are good: done_without_proof says what the test cannot tell. Answers once it is over, or after wait_s seconds, with an operation number for operation to follow. An archive protected by a password fails.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn test_archive(
+        &self,
+        Parameters(args): Parameters<TestArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let archives = self.windows(&args.archives);
+        let request = archives.map(|archives| Request::TestArchives { archives });
+        let how = How {
+            wait_s: args.wait_s,
+            ..How::not_undoable(NOTHING_DONE)
+        };
+        self.start(&context, request, how).await
+    }
+
+    #[tool(
+        description = "The colour tags the person puts on files and folders in Hold: reads them (colors gives the person's own name for each), or changes them with add and remove, only when the person asks. A change is at once, seen in Hold, and undo does not take it back: before and had_none say what to put back. A tag is Hold's own: it is not in the file.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn tags(
+        &self,
+        Parameters(args): Parameters<TagsArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        result(self.tagged(&context, args).await)
+    }
+
+    #[tool(
         description = "Puts files and folders in the recycle bin, in the background: answers once it is over, or after 10 s, with an operation number for operation to follow (32 unfinished at most, beyond it is refused); undo brings them back. The person is asked nothing. When the bin cannot take one of them (network, WSL, too big), or has no room left for all of them with what it holds, nothing at all is done and the answer names it. One that cannot go at its turn (in use, no right to it, a bin filled since) stays where it is and operation names it; it is never deleted for good instead.",
         annotations(
             read_only_hint = false,
@@ -1158,7 +1208,15 @@ impl Server {
                 "done_with_items_left_out",
                 "It is over, but not everything is in it: left_out says what is missing. Tell the person before removing any original.",
             ),
+            AgentOpState::Done if op.tested.is_some_and(|t| !proves(t)) => (
+                "done_without_proof",
+                "The archives were read to their end without error, but that does not prove them good: left_out says why. Tell the person before removing any original.",
+            ),
             _ => (state, meaning),
+        };
+        let left_out = match (op.state, op.tested) {
+            (AgentOpState::Done, Some(tested)) => not_proven(tested),
+            _ => left_out,
         };
         let errors = op.errors.into_iter().take(MOST as usize).map(|e| NotDone {
             item: (!e.name.is_empty()).then(|| item_name(&e.name, &self.caller)),
@@ -1236,6 +1294,7 @@ impl Server {
             percent: (!over).then_some(op.percent),
             undoable: op.undoable,
             made: counted.then_some(op.results_total),
+            files_read: op.tested.map(|t| t.files),
             names: made,
             missing,
             left_out,
@@ -1497,6 +1556,9 @@ struct Operation {
     /// How many items it made.
     #[serde(skip_serializing_if = "Option::is_none")]
     made: Option<u32>,
+    /// How many files a test of archives read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files_read: Option<u64>,
     #[serde(flatten)]
     names: Made,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1611,6 +1673,28 @@ struct Found {
 
 fn kind(item: &Item) -> &'static str {
     if item.is_dir { "folder" } else { "file" }
+}
+
+/// Whether a test of archives without error proves them good.
+fn proves(tested: Tested) -> bool {
+    tested.files > 0 && !tested.unverified && !tested.open_ended
+}
+
+/// What a test without error does not tell.
+fn not_proven(tested: Tested) -> Vec<String> {
+    let mut said: Vec<String> = Vec::new();
+    if tested.files == 0 {
+        said.push("There was no file to read.".into());
+    }
+    if tested.unverified {
+        said.push("The format of an archive keeps no checksum: whether its files are those packed is not known.".into());
+    }
+    if tested.open_ended {
+        said.push(
+            "An archive does not say where it ends: files may be missing after the last.".into(),
+        );
+    }
+    said
 }
 
 /// The name at the end of `path`, as the agent writes it.

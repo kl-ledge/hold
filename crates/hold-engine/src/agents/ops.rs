@@ -16,7 +16,7 @@ use hold_core::open_request::OpenRequest;
 use hold_core::ops::check::{self, quoted};
 use hold_core::ops::dest::{self, DestRefusal};
 use hold_core::ops::names::{self, NameRefusal};
-use hold_core::ops::pack::PackFormat;
+use hold_core::ops::pack::{self, PackFormat};
 use hold_core::ops::{Member, Mode, OnConflict, OpId, Source, Work};
 use hold_core::path;
 use hold_core::state::{AgentId, AgentOp, AgentOpState, Core, Effects, Env, ToDelete};
@@ -66,6 +66,17 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
             folder,
             on_conflict,
         } => extract(asked, &archives, &folder, on_conflict),
+        Request::TestArchives { archives } => test(asked, &archives),
+        Request::Tags {
+            paths,
+            under,
+            colors,
+            offset,
+            max,
+        } => super::tags::tagged(&asked, (&paths, under.as_deref(), colors), offset, max),
+        Request::ChangeTags { paths, add, remove } => {
+            super::tags::change(asked, &paths, add, remove)
+        }
         Request::Recycle { paths } => recycle(asked, &paths),
         Request::DeletePermanently { paths } => delete_permanently(asked, &paths),
         Request::Cancel { id } => {
@@ -142,6 +153,7 @@ pub(super) fn operation(session: &Session, id: OpId) -> Result<OperationReply, S
         errors: op.errors,
         errors_total: op.errors_total as u32,
         left_out: Box::new(op.left_out),
+        tested: op.tested,
     })
 }
 
@@ -283,18 +295,33 @@ fn compress(mut asked: Asked, sources: &[String], archive: &str) -> Answer {
 fn extract(mut asked: Asked, archives: &[String], folder: &str, on_conflict: OnClash) -> Answer {
     let given = items(archives, MOST)?;
     let folder = asked.folder(folder)?;
+    let archives = whole_archives(&mut asked, given)?;
+    let undoable = asked.bin_at(&folder);
+    let work = check::unpack(&archives, folder, rule(on_conflict))?;
+    asked.start(work, undoable)
+}
+
+/// The archives `given`, on the disk.
+fn whole_archives(asked: &mut Asked, given: Vec<PathBuf>) -> Result<Vec<Source>, String> {
     let found = asked.find_all(given)?;
     let archives = sources_of(on_disk(
         found,
         "Une archive qui est dans une autre se copie d'abord sur le disque.",
     )?);
-    if let Some(dir) = archives.iter().find(|a| a.is_dir) {
-        let dir = quoted(&dir.path);
-        return Err(format!("{dir} est un dossier, pas une archive."));
+    match archives.iter().find(|a| a.is_dir) {
+        Some(dir) => {
+            let dir = quoted(&dir.path);
+            Err(format!("{dir} est un dossier, pas une archive."))
+        }
+        None => Ok(archives),
     }
-    let undoable = asked.bin_at(&folder);
-    let work = check::unpack(&archives, folder, rule(on_conflict))?;
-    asked.start(work, undoable)
+}
+
+/// As Alt Shift F9: a set in several parts counts once.
+fn test(mut asked: Asked, archives: &[String]) -> Answer {
+    let archives = whole_archives(&mut asked, items(archives, MOST)?)?;
+    let archives = pack::paths_of_each(&archives);
+    asked.start(Work::Check { archives }, false)
 }
 
 fn recycle(mut asked: Asked, paths: &[String]) -> Answer {
@@ -369,16 +396,16 @@ fn delete_permanently(mut asked: Asked, paths: &[String]) -> Answer {
 }
 
 /// Something at a path a request names.
-enum Found {
+pub(super) enum Found {
     OnDisk(Here),
     /// In an archive.
     Inside(ArchivePlace, Member, PathBuf),
 }
 
 /// An item of the disk.
-struct Here {
+pub(super) struct Here {
     /// By the way it was given, under the name the disk has for it.
-    source: Source,
+    pub source: Source,
     /// Where it really is ([`Looked::real`](crate::ops::Looked::real)): two ways to one item are
     /// told by it.
     real: PathBuf,
@@ -408,7 +435,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Fails once the session is over: nothing is looked at any more.
-    fn goes_on(&self) -> Result<(), String> {
+    pub(super) fn goes_on(&self) -> Result<(), String> {
         match self.session.is_over() {
             true => Err(STOPPED.into()),
             false => Ok(()),
@@ -428,7 +455,7 @@ impl<'a> Asked<'a> {
     }
 
     /// What is at `path`, on the disk or in an archive; `None` for nothing.
-    fn find(&mut self, path: &Path) -> Result<Option<Found>, String> {
+    pub(super) fn find(&mut self, path: &Path) -> Result<Option<Found>, String> {
         self.goes_on()?;
         let (Some(dir), Some(name)) = (path::parent(path), path::file_name(path)) else {
             // (a root)
@@ -745,7 +772,7 @@ impl<'a> Asked<'a> {
 
 /// The path `given`, whole and tidied, each of its names one Windows can hold: neither a device's,
 /// nor a stream of a file, nor one whose end Windows would drop, which would be another file's.
-fn whole(given: &str) -> Result<PathBuf, String> {
+pub(super) fn whole(given: &str) -> Result<PathBuf, String> {
     let path = absolute(given)?;
     let refused = |e: NameRefusal| format!("{} : {}", quoted(&path), e.text());
     let mut at = path.clone();
@@ -877,7 +904,7 @@ fn read_only(path: &Path) -> String {
     format!("{} : {}", quoted(path), messages::ARCHIVE_READ_ONLY)
 }
 
-fn gone(path: &Path) -> String {
+pub(super) fn gone(path: &Path) -> String {
     format!("{} n'existe pas.", quoted(path))
 }
 

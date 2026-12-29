@@ -186,3 +186,48 @@ fn the_file_written_read_and_a_damaged_one_set_aside_not_written_over() {
             .starts_with("tags.json.bad-")
     );
 }
+
+#[test]
+fn colours_are_added_and_taken_off_without_the_others() {
+    let mut store = TagStore::default();
+    let (a, b) = (PathBuf::from(r"C:\x\a"), PathBuf::from(r"C:\x\b"));
+    store.toggle(std::slice::from_ref(&a), TagColor::Red);
+    store.toggle(std::slice::from_ref(&a), TagColor::Blue);
+    let revision = store.revision();
+    let both = [a.clone(), b.clone()];
+    let before = store.change(&both, &[TagColor::Green], &[TagColor::Red]);
+    assert_eq!(store.tags_of(&a), [TagColor::Green, TagColor::Blue]);
+    assert_eq!(store.tags_of(&b), [TagColor::Green]);
+    let had = |path: &PathBuf, tags: &[TagColor]| Tagged {
+        path: path.clone(),
+        tags: tags.to_vec(),
+    };
+    let expected = [had(&a, &[TagColor::Red, TagColor::Blue]), had(&b, &[])];
+    assert_eq!(before, expected);
+    assert_eq!(store.revision(), revision + 1);
+    // nothing to change: nothing to write
+    assert!(store.change(&both, &[TagColor::Green], &[]).is_empty());
+    assert_eq!(store.revision(), revision + 1);
+    store.change(&both, &[], &[TagColor::Green]);
+    assert_eq!(store.len(), 1, "b has no colour left");
+}
+
+#[test]
+fn tagged_paths_are_found_by_folder_and_colour() {
+    let mut store = TagStore::default();
+    for (path, color) in [
+        (r"C:\x", TagColor::Red),
+        (r"C:\x\a", TagColor::Red),
+        (r"C:\x\b", TagColor::Blue),
+        (r"C:\xy\c", TagColor::Red),
+    ] {
+        store.change(&[path.into()], &[color], &[]);
+    }
+    let found = |under: Option<&str>, colors: &[TagColor]| -> Vec<String> {
+        let found = store.tagged(under.map(Path::new), colors);
+        found.map(|t| t.path.display().to_string()).collect()
+    };
+    assert_eq!(found(None, &[]).len(), 4);
+    assert_eq!(found(Some(r"c:\X"), &[]), [r"C:\x", r"C:\x\a", r"C:\x\b"]);
+    assert_eq!(found(Some(r"C:\x"), &[TagColor::Blue]), [r"C:\x\b"]);
+}

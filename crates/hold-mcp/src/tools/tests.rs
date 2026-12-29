@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use hold_core::agents::protocol::{
     ComparedReply, DiffKind, Difference, DriveInfo, DuplicateCopy, DuplicateGroup, DuplicatesReply,
-    LookupKind, NewName, NewNames, PaneInfo, Renaming, SizedItem, SizesReply,
+    LookupKind, NewName, NewNames, PaneInfo, Renaming, SizedItem, SizesReply, TaggedItem,
 };
 use hold_core::multi_rename::{Casing, RenameMask};
-use hold_core::ops::{Failure, LeftOut};
+use hold_core::ops::{Failure, LeftOut, Tested};
+use hold_core::tags::TagColor;
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -210,7 +211,9 @@ fn the_tools_are_listed_with_their_words() {
             "search_names",
             "show",
             "status",
-            "undo",
+            "tags",
+            "test_archive",
+            "undo"
         ]
     );
     // (the words of these are paid by every session: the others wait to be searched for)
@@ -976,6 +979,7 @@ fn operation(state: AgentOpState) -> OperationReply {
         results: Vec::new(),
         results_total: 0,
         left_out: Box::default(),
+        tested: None,
     }
 }
 
@@ -2623,5 +2627,143 @@ fn duplicates_say_where_they_are_and_what_they_miss() {
     let missing = json["missing"].to_string();
     for word in ["60 of the 70", "1 file could", "2 folders", "3 files are"] {
         assert!(missing.contains(word), "{word}: {missing}");
+    }
+}
+
+#[test]
+fn a_test_says_what_it_proves() {
+    let tested = |tested: Tested, state| {
+        let op = OperationReply {
+            tested: Some(tested),
+            errors: match state {
+                AgentOpState::Failed => vec![not_done("a.txt", "Abîmé.")],
+                _ => Vec::new(),
+            },
+            errors_total: u32::from(state == AgentOpState::Failed),
+            ..operation(state)
+        };
+        let started = Reply::Started {
+            id: OpId(7),
+            undoable: false,
+        };
+        let args = json!({"archives": ["/mnt/c/a.zip"]});
+        let (asked, json) = talked("test_archive", args, vec![started, Reply::Operation(op)]);
+        let archives = vec![r"C:\a.zip".into()];
+        assert_eq!(asked[0], Request::TestArchives { archives });
+        json.unwrap()
+    };
+    let good = Tested {
+        files: 12,
+        unverified: false,
+        open_ended: false,
+    };
+    let json = tested(good, AgentOpState::Done);
+    assert_eq!(
+        (&json["state"], &json["files_read"]),
+        (&json!("done"), &json!(12))
+    );
+    assert_eq!((json.get("left_out"), json.get("made")), (None, None));
+    assert!(json["note"].as_str().unwrap().contains("nothing to undo"));
+    for (doubt, word) in [
+        (Tested { files: 0, ..good }, "no file"),
+        (
+            Tested {
+                unverified: true,
+                ..good
+            },
+            "checksum",
+        ),
+        (
+            Tested {
+                open_ended: true,
+                ..good
+            },
+            "where it ends",
+        ),
+    ] {
+        let json = tested(doubt, AgentOpState::Done);
+        assert_eq!(json["state"], "done_without_proof", "{word}");
+        assert!(json["left_out"].to_string().contains(word), "{json}");
+    }
+    let json = tested(good, AgentOpState::Failed);
+    assert_eq!(json["state"], "done_with_errors");
+    assert_eq!(json["errors"][0]["item"], "a.txt");
+}
+
+fn red(path: &str, gone: bool) -> TaggedItem {
+    TaggedItem {
+        path: path.into(),
+        tags: vec![TagColor::Red, TagColor::Blue],
+        gone,
+    }
+}
+
+#[test]
+fn tags_are_read_with_the_person_s_names() {
+    let reply = Reply::Tags {
+        names: vec![
+            (TagColor::Red, "À relire".into()),
+            (TagColor::Blue, "Bleu".into()),
+        ],
+        items: vec![red(r"C:\x\a", false), red(r"C:\x\b", true)],
+        total: 5,
+    };
+    let args = json!({"under": "/mnt/c/x", "colors": ["red"], "offset": 1, "limit": 2});
+    let c = called("tags", args, reply);
+    let asked = Request::Tags {
+        paths: Vec::new(),
+        under: Some(r"C:\x".into()),
+        colors: vec![TagColor::Red],
+        offset: 1,
+        max: 2,
+    };
+    assert_eq!(c.asked, Some(asked));
+    assert_eq!(
+        c.json(),
+        json!({
+            "colors": {"red": "À relire", "blue": "Bleu"},
+            "total": 5,
+            "next_offset": 3,
+            "items": [
+                {"path": "/mnt/c/x/a", "tags": ["red", "blue"]},
+                {"path": "/mnt/c/x/b", "tags": ["red", "blue"], "gone": true},
+            ],
+        })
+    );
+}
+
+#[test]
+fn tags_are_changed_and_what_they_were_is_told() {
+    let args = json!({"paths": ["/mnt/c/x/a", "/home/b"], "add": ["green"], "remove": ["red"]});
+    let before = vec![red(r"C:\x\a", false)];
+    let had_none = 1;
+    let c = called("tags", args, Reply::TagsChanged { before, had_none });
+    let asked = Request::ChangeTags {
+        paths: vec![r"C:\x\a".into(), r"\\wsl.localhost\Ubuntu\home\b".into()],
+        add: vec![TagColor::Green],
+        remove: vec![TagColor::Red],
+    };
+    assert_eq!(c.asked, Some(asked));
+    assert_eq!(
+        c.json(),
+        json!({
+            "changed": 2,
+            "had_none": 1,
+            "before": [{"path": "/mnt/c/x/a", "tags": ["red", "blue"]}],
+        })
+    );
+}
+
+#[test]
+fn tags_are_read_or_changed_not_both() {
+    for args in [
+        json!({"add": ["red"]}),
+        json!({"under": "/mnt/c/x", "add": ["red"]}),
+        json!({"paths": ["/mnt/c/a"], "under": "/mnt/c", "remove": ["red"]}),
+        json!({"paths": ["/mnt/c/a"], "colors": ["red"], "remove": ["red"]}),
+        json!({"paths": ["/mnt/c/a"], "under": "/mnt/c"}),
+    ] {
+        let c = called("tags", args.clone(), Reply::Done);
+        assert!(c.error && c.asked.is_none(), "{args}: {}", c.text);
     }
 }

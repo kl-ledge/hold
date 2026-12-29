@@ -970,6 +970,19 @@ pub enum SendBackQuestion {
     CannotKnow,
 }
 
+/// What a test of archives ([`Work::Check`]) read: without an error it is a proof only of what it
+/// could compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tested {
+    /// The files read, damaged or not.
+    pub files: u64,
+    /// The format of one keeps no checksum.
+    pub unverified: bool,
+    /// One does not say where it ends.
+    pub open_ended: bool,
+}
+
 /// What an operation left out without an error, for who would take it for whole.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

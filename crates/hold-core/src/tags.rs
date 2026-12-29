@@ -176,6 +176,50 @@ impl TagStore {
         self.revision += 1;
     }
 
+    /// `paths` get the colours `add` and lose those of `remove`, the others stay. Gives those it
+    /// changed, as they were.
+    pub fn change(
+        &mut self,
+        paths: &[PathBuf],
+        add: &[TagColor],
+        remove: &[TagColor],
+    ) -> Vec<Tagged> {
+        let mut before = Vec::new();
+        for p in paths {
+            let had = self.tags_of(p).to_vec();
+            let kept = |c: &TagColor| (had.contains(c) || add.contains(c)) && !remove.contains(c);
+            let tags: Vec<TagColor> = TagColor::ALL.into_iter().filter(kept).collect();
+            if tags == had {
+                continue;
+            }
+            let path = p.clone();
+            match tags.is_empty() {
+                true => self.items.remove(&key(p)),
+                false => self.items.insert(key(p), Tagged { path, tags }),
+            };
+            before.push(Tagged {
+                path: p.clone(),
+                tags: had,
+            });
+        }
+        self.revision += u64::from(!before.is_empty());
+        before
+    }
+
+    /// What is tagged at `under` or in it (everywhere without it), with one of `colors` (any
+    /// without one), by path.
+    pub fn tagged<'a>(
+        &'a self,
+        under: Option<&Path>,
+        colors: &'a [TagColor],
+    ) -> impl Iterator<Item = &'a Tagged> {
+        let root = under.map(key);
+        (self.items.iter())
+            .filter(move |(k, _)| root.as_ref().is_none_or(|root| is_at_or_under(k, root)))
+            .map(|(_, t)| t)
+            .filter(|t| colors.is_empty() || t.tags.iter().any(|c| colors.contains(c)))
+    }
+
     /// « Étiquette › Sans étiquette » on `paths`: their colours come off.
     pub fn clear(&mut self, paths: &[PathBuf]) {
         let before = self.items.len();
