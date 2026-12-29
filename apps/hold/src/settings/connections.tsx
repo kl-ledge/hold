@@ -418,6 +418,17 @@ export function ConnectionsSection({
     );
   };
 
+  /** Reads again whether Windows still keeps a password for what was just applied; the fields stay as they are. */
+  const readKept = (id: string) => {
+    const at = visit.current;
+    intents
+      .connectionForm(id)
+      .then((form) => {
+        if (visit.current === at && form) setDraft((d) => d && { ...d, keeps: form.keeps, windowsKeeps: form.windowsKeeps });
+      })
+      .catch((error: unknown) => console.error("connection_form failed", error));
+  };
+
   const answered = (answer: FormAnswer | null, then?: () => void) => {
     if (!answer) return;
     if (answer.gone) {
@@ -453,6 +464,7 @@ export function ConnectionsSection({
         setKept(null);
       }
       setLine(answerLine(answer));
+      if (savedId) readKept(savedId);
     }
     // (changed since it was sent: neither the way out nor the connection it opens is for what is shown; the page stays)
     const now = typed.current;

@@ -1844,6 +1844,19 @@
   color: var(--at-ink);
   font: inherit;
 }
+/* (its own cross, neutral as the field « Bastion »'s: the browser's is blue) */
+.hold-conn-filter input::-webkit-search-cancel-button {
+  display: none;
+}
+.hold-settings .hold-conn-filter-clear {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-right: -7px;
+  border-radius: 6px;
+  color: var(--at-ink2);
+  font-size: 16px;
+}
 .hold-conn-filter:focus-within {
   border-color: var(--at-coral);
 }

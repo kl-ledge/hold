@@ -5,10 +5,11 @@ import type { ConnectionsView, FormAnswer } from "../lib/snapshot";
 
 const calls: unknown[][] = [];
 /** What Rust answers to the folders' commands; a pending answer to hold it back. */
-const rust: { create: string; rename: (path: string, name: string) => Promise<string>; move: string | null } = {
+const rust: { create: string; rename: (path: string, name: string) => Promise<string>; move: string | null; remove: () => Promise<void> } = {
   create: "Nouveau dossier",
   rename: () => Promise.resolve(""),
   move: null,
+  remove: () => Promise.resolve(),
 };
 /** What « Créer » answers. */
 const created: { next: () => Promise<FormAnswer> } = { next: () => Promise.reject(new Error("not asked")) };
@@ -24,7 +25,7 @@ vi.mock("../lib/ipc", () => ({
     connectionFolderCreate: (parent: string | null) => (calls.push(["folderCreate", parent]), Promise.resolve(rust.create)),
     connectionFolderRename: (path: string, name: string) => (calls.push(["folderRename", path, name]), rust.rename(path, name)),
     connectionFolderMove: (...a: unknown[]) => (calls.push(["folderMove", ...a]), Promise.resolve(rust.move)),
-    connectionFolderRemove: (path: string) => (calls.push(["folderRemove", path]), Promise.resolve()),
+    connectionFolderRemove: (path: string) => (calls.push(["folderRemove", path]), rust.remove()),
   },
 }));
 
@@ -105,6 +106,7 @@ beforeEach(() => {
   rust.create = "Nouveau dossier";
   rust.rename = (path, name) => Promise.resolve([...path.split("/").slice(0, -1), name.trim()].join("/"));
   rust.move = null;
+  rust.remove = () => Promise.resolve();
 });
 afterEach(cleanup);
 
@@ -294,6 +296,45 @@ test("the field left keeps the name, the keyboard where it went; refused, the ol
   ]);
 });
 
+test("Entrée, then the field left while Rust has not answered: the name is sent once", async () => {
+  await shown();
+  let answer: (path: string) => void = () => {};
+  rust.rename = () => new Promise((r) => (answer = r));
+  await click(more("Perso"));
+  await pick("Renommer");
+  type("Maison");
+  await press(field()!, "Enter");
+  await act(async () => row("seul").focus());
+  await act(async () => answer("Maison"));
+  expect(sent()).toEqual([["folderRename", "Perso", "Maison"]]);
+  expect(field()).toBeNull();
+  expect(focused()).toBe(row("seul"));
+});
+
+test.each(["kept", "refused"])("the list left while a rename is pending: its answer (%s) does nothing and logs nothing", async (how) => {
+  await shown();
+  let end: { resolve: (path: string) => void; reject: (why: string) => void } = { resolve: () => {}, reject: () => {} };
+  rust.rename = () => new Promise((resolve, reject) => (end = { resolve, reject }));
+  await click(more("Perso"));
+  await pick("Renommer");
+  type("Maison");
+  await press(field()!, "Enter");
+  await click(screen.getByRole("tab", { name: "Bastions · 0" }));
+  expect(field()).toBeNull();
+  const at = focused();
+  expect(at).toBe(screen.getByRole("tab", { name: "Bastions · 0" }));
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await act(async () => (how === "kept" ? end.resolve("Maison") : end.reject("Un dossier porte déjà ce nom.")));
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+  expect(focused()).toBe(at);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(sent()).toEqual([["folderRename", "Perso", "Maison"]]);
+});
+
 test("« Déplacer vers… »: the root and the folders allowed, by their paths; the keyboard follows the folder", async () => {
   const deep = view([["api", "Travail/Prod/Web"]], ["Travail", "Travail/Prod", "Travail/Prod/Web", "Travail/Recette", "Perso"]);
   const { again } = await shown(deep);
@@ -336,6 +377,34 @@ test("« Supprimer le dossier » asks nothing; the keyboard goes to the parent's
   await pick("Supprimer le dossier");
   await again(view([["api", null]], []));
   expect(focused()).toBe(row("api"));
+});
+
+test("a snapshot about something else, before or after Rust's answer, does not take the keyboard from a folder being removed", async () => {
+  const { again } = await shown();
+  let answer = () => {};
+  rust.remove = () => new Promise((r) => (answer = r));
+  await click(more("Travail / Prod"));
+  await pick("Supprimer le dossier");
+  const same = () =>
+    view(
+      WORK.list.map((c) => [c.id, c.group]),
+      [...GROUPS],
+    );
+  await again(same());
+  await act(async () => answer());
+  expect(focused()).toBe(more("Travail / Prod"));
+  await again(same());
+  expect(focused()).toBe(more("Travail / Prod"));
+  await again(view([["api", "Travail"]], ["Travail", "Travail/Recette", "Perso"]));
+  expect(focused()).toBe(heading("Travail"));
+});
+
+test("a folder removed whose namesake inside takes its path: the keyboard is not lost with the heading it was on", async () => {
+  const { again } = await shown(view([["api", "Prod/Prod/Web"]], ["Prod", "Prod/Prod", "Prod/Prod/Web"]));
+  await click(ancestor("Prod"));
+  await pick("Supprimer le dossier");
+  await again(view([["api", "Prod/Web"]], ["Prod", "Prod/Web"]));
+  expect(focused()).toBe(heading("Prod / Web"));
 });
 
 test("a folded folder removed does not fold its parent; the ones inside keep theirs", async () => {
@@ -400,16 +469,20 @@ test("settings.json does not read: no menu, no button, no drag; what was open cl
   expect(rows()).not.toContain("photos");
 });
 
-/** What the browser gives a drag. */
-const data = () => ({ dataTransfer: { effectAllowed: "", dropEffect: "" } });
+/** What the browser gives a drag, the same from its start to its end. */
+const data = () => {
+  const types: string[] = [];
+  return { dataTransfer: { effectAllowed: "", dropEffect: "", types, setData: (type: string) => void types.push(type) } };
+};
 /** Drags `from` over `to`: whether it takes it, and what is lit; dropped when it does. */
 async function drag(from: Element, to: Element, drop = true) {
-  fireEvent.dragStart(from, data());
-  const over = createEvent.dragOver(to, data());
+  const what = data();
+  fireEvent.dragStart(from, what);
+  const over = createEvent.dragOver(to, what);
   fireEvent(to, over);
   const lit = [...document.querySelectorAll("[data-over]")];
-  if (over.defaultPrevented && drop) await act(async () => void fireEvent.drop(to, data()));
-  await act(async () => void fireEvent.dragEnd(from, data()));
+  if (over.defaultPrevented && drop) await act(async () => void fireEvent.drop(to, what));
+  await act(async () => void fireEvent.dragEnd(from, what));
   expect(document.querySelector("[data-over]")).toBeNull();
   return { taken: over.defaultPrevented, lit };
 }
@@ -480,15 +553,43 @@ test("a folder dropped: a row counts as its block; refused targets are not lit a
 
 test("the light goes when the drag leaves; what is not dragged from here is not taken", async () => {
   await shown();
-  fireEvent.dragStart(row("api"), data());
-  fireEvent.dragOver(row("photos"), data());
+  const what = data();
+  fireEvent.dragStart(row("api"), what);
+  fireEvent.dragOver(row("photos"), what);
   expect(row("photos").dataset.over).toBeDefined();
   fireEvent.dragLeave(nowhere(), { relatedTarget: document.body });
   expect(document.querySelector("[data-over]")).toBeNull();
-  fireEvent.dragEnd(row("api"), data());
+  fireEvent.dragEnd(row("api"), what);
   const over = createEvent.dragOver(row("photos"), data());
   fireEvent(row("photos"), over);
   expect(over.defaultPrevented).toBe(false);
+});
+
+test.each(["connection", "folder"])("a %s gone while it is dragged, its end never told: a later drag from elsewhere moves nothing", async (kind) => {
+  const { again } = await shown();
+  const from = kind === "folder" ? heading("Perso").closest("[draggable]")! : row("photos");
+  fireEvent.dragStart(from, data());
+  await again(view([["api", "Travail/Prod"]], ["Travail", "Travail/Prod", "Travail/Recette"]));
+  await again(WORK);
+  const to = block("Travail / Recette");
+  const foreign = data();
+  foreign.dataTransfer.types.push("Files");
+  const over = createEvent.dragOver(to, foreign);
+  fireEvent(to, over);
+  await act(async () => void fireEvent.drop(to, foreign));
+  expect(over.defaultPrevented).toBe(false);
+  expect(sent()).toEqual([]);
+});
+
+test("the filter's cross is there with a text only: it clears it, the keyboard back in the field", async () => {
+  await shown();
+  expect(screen.queryByRole("button", { name: "Effacer" })).toBeNull();
+  filter("photos");
+  expect(rows()).toEqual(["photos"]);
+  await click(button("Effacer"));
+  expect(rows()).toHaveLength(5);
+  expect(focused()).toBe(screen.getByRole("searchbox"));
+  expect(screen.queryByRole("button", { name: "Effacer" })).toBeNull();
 });
 
 test("under the filter, the rank counts the rows hidden too; Alt ↑ moves nothing", async () => {

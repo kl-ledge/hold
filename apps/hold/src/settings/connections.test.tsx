@@ -66,6 +66,7 @@ vi.mock("../lib/ipc", () => ({
 
 const { ftpCompose, ftpName, ftpParse, portRefusal, PORT_REFUSAL, sftpName, sftpCompose, sftpParse, smbName } = await import("./connectionDraft");
 const { ConnectionsSection, chooseText, cardsOf } = await import("./connections");
+const { intents } = await import("../lib/ipc");
 
 const connections: ConnectionsView = {
   list: [
@@ -1142,6 +1143,35 @@ test("SFTP, another host or user typed: no dots, the kept password is not that a
     fireEvent.change(address(), { target: { value: "sftp://deploy@vps-prod.exemple.fr:2222/var/www/site" } });
     expect(dots()).toBe("");
   } finally {
+    delete forms.c5;
+  }
+});
+
+test("SFTP, another bastion applied: the dots go as Rust forgot the password; what was typed meanwhile stays", async () => {
+  const bastions = [{ id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", auth: "agent" as const, usedBy: [] }];
+  forms.c5 = { ...sftpForm, auth: "password", keeps: { password: true, passphrase: false } };
+  const read = vi.spyOn(intents, "connectionForm");
+  try {
+    await shown({ view: { ...withSftp, bastions }, offered: ["smb", "sftp"] });
+    await open("vps-prod");
+    const dots = () => document.querySelector<HTMLInputElement>('input[aria-label="Mot de passe"]')!.placeholder;
+    expect(dots()).toBe("••••••••••");
+    const bastion = screen.getByRole("combobox", { name: "Bastion" });
+    fireEvent.click(bastion);
+    await act(async () => void fireEvent.click(screen.getByRole("option", { name: /^Bastion prod/ })));
+    expect(dots()).toBe("");
+    let give: (form: Record<string, unknown>) => void = () => {};
+    read.mockImplementationOnce(() => new Promise((r) => (give = r)));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Appliquer" })));
+    expect(calls.find((c) => c[0] === "apply")?.[2]).toMatchObject({ bastion: "b1", remember: false });
+    const name = screen.getByRole("textbox", { name: "Nom" });
+    fireEvent.change(name, { target: { value: "vps de Bob" } });
+    await act(async () => give({ ...forms.c5, bastion: "b1", remember: false, keeps: { password: false, passphrase: false } }));
+    expect(dots()).toBe("");
+    expect(name).toHaveProperty("value", "vps de Bob");
+    expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", false);
+  } finally {
+    read.mockRestore();
     delete forms.c5;
   }
 });

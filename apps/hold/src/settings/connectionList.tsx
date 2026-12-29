@@ -95,12 +95,14 @@ export function ListHead({ action, tabs, filter }: { action?: ReactNode; tabs: R
   );
 }
 
-/** What the keyboard goes to once the snapshot shows a folder's change: its name to edit, its heading, or, once it is
- * removed, its parent's heading, else the `at`-th one, as soon as the folders are no longer `before`. */
-type Goal =
-  | { to: "name"; path: string }
-  | { to: "heading"; path: string }
-  | { to: "near"; parent: string | null; at: number; before: readonly string[] | null };
+/** What the keyboard goes to once the snapshot shows a folder's change: its name to edit, its heading, or, once
+ * the folder `gone` is no longer there (`null`: it went by itself, nothing to wait for), its parent's heading, else the
+ * `at`-th one. */
+type Goal = { to: "name"; path: string } | { to: "heading"; path: string } | { to: "near"; parent: string | null; at: number; gone: string | null };
+
+/** What a drag started here carries. The end of one whose row or heading went meanwhile is told to nobody: `dragged` alone
+ * would then be taken for a later drag's, from anywhere. */
+const DRAG_TYPE = "application/x-hold-connections";
 
 /** What is dragged. */
 type Dragged = { kind: "connection"; id: string } | { kind: "folder"; path: string };
@@ -187,6 +189,7 @@ export function ConnectionList({
     if (next) e.currentTarget.closest(".hold-conn-blocks")?.querySelector<HTMLElement>(`[data-id="${next.id}"]`)?.focus();
   };
 
+  const filterRef = useRef<HTMLInputElement>(null);
   const blocksRef = useRef<HTMLDivElement>(null);
   const headings = () => [...(blocksRef.current?.querySelectorAll<HTMLElement>("[data-path]") ?? [])];
   /** Where a folder is among the headings: its own, else the first path that shows it. */
@@ -208,14 +211,20 @@ export function ConnectionList({
       if (!open || (!locked && groups.includes(open.path))) continue;
       setMenu(null);
       setEdit(null);
-      if (!goal) setGoal({ to: "near", parent: null, at: open.at, before: null });
+      if (!goal) setGoal({ to: "near", parent: null, at: open.at, gone: null });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- by the snapshot only
   }, [groups, locked]);
 
   // the keyboard follows a gesture once the snapshot shows it, before or after Rust's answer
   useLayoutEffect(() => {
-    if (!goal || (goal.to === "near" ? goal.before === groups : !groups.includes(goal.path))) return;
+    if (!goal) return;
+    // (a removed folder's path may stay, taken by the folder of the same name that was in it: the keyboard then moves only
+    // if what had it went)
+    if (
+      goal.to === "near" ? goal.gone !== null && groups.includes(goal.gone) && document.activeElement !== document.body : !groups.includes(goal.path)
+    )
+      return;
     setGoal(null);
     const panel = blocksRef.current;
     const other = () => panel?.parentElement?.querySelector<HTMLElement>(q ? ".hold-conn-filter input" : ".hold-conn-new-folder:not(:disabled)");
@@ -225,7 +234,7 @@ export function ConnectionList({
       (headings().find((h) => h.dataset.path === goal.path) ?? parent ?? other())?.focus();
     } else {
       // (a folder gone by itself takes the keyboard from nobody)
-      if (!goal.before && document.activeElement !== document.body) return;
+      if (goal.gone === null && document.activeElement !== document.body) return;
       const all = headings();
       const up = all.find((h) => h.dataset.path === goal.parent);
       (up ?? all[goal.at] ?? all.at(-1) ?? panel?.querySelector<HTMLElement>(".hold-conn-row") ?? other())?.focus();
@@ -251,7 +260,7 @@ export function ConnectionList({
       to === null ? null : { to: "heading", path: to },
     );
   const remove = (path: string) => {
-    const goal: Goal = { to: "near", parent: parentOf(path), at: Math.max(0, headingAt(path)), before: groups };
+    const goal: Goal = { to: "near", parent: parentOf(path), at: Math.max(0, headingAt(path)), gone: path };
     after("connection_folder_remove", folds.drop(path, intents.connectionFolderRemove(path)), () => goal);
   };
   const renamed = (path: string, to: string | null) => {
@@ -280,7 +289,7 @@ export function ConnectionList({
   /** The target under the pointer, `null` when it refuses what is dragged. */
   const targetOf = (e: DragEvent) => {
     const what = dragged.current;
-    if (!what || locked || !(e.target instanceof Element)) return null;
+    if (!what || locked || !e.dataTransfer.types.includes(DRAG_TYPE) || !(e.target instanceof Element)) return null;
     // (for a folder, a row is its block)
     const on = e.target.closest<HTMLElement>(what.kind === "folder" ? "[data-drop]:not([data-id])" : "[data-drop]");
     if (!on) return null;
@@ -298,6 +307,7 @@ export function ConnectionList({
     draggable: !locked && !edit,
     onDragStart: (e: DragEvent) => {
       e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData(DRAG_TYPE, what.kind);
       setMenu(null);
       dragged.current = what;
     },
@@ -405,12 +415,26 @@ export function ConnectionList({
               <path d="M20 20l-3.5-3.5" />
             </svg>
             <input
+              ref={filterRef}
               type="search"
               placeholder="Nom, adresse, dossier ou bastion"
               aria-label="Filtrer"
               value={filter}
               onChange={(e) => onFilter(e.target.value)}
             />
+            {filter && (
+              <button
+                type="button"
+                aria-label="Effacer"
+                className="hold-conn-filter-clear"
+                onClick={() => {
+                  onFilter("");
+                  filterRef.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            )}
           </label>
         }
       />
