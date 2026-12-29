@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WhatsNewNotes } from "../lib/snapshot";
 
@@ -54,13 +54,15 @@ afterEach(() => {
 
 type Props = Parameters<typeof WhatsNew>[0];
 const show = (more: Partial<Props> = {}) => {
-  const page = (now: Partial<Props>) => <WhatsNew notes={[LATEST]} behind={false} onClose={onClose} {...more} {...now} />;
+  const page = (now: Partial<Props>) => <WhatsNew notes={[LATEST]} installed="0.13.0" behind={false} onClose={onClose} {...more} {...now} />;
   const { rerender } = render(page({}));
   return (now: Partial<Props>) => rerender(page(now));
 };
 const dialog = () => screen.getByRole("dialog", { hidden: true });
 const video = () => document.querySelector("video")!;
 const button = (name: string) => screen.getByRole("button", { name });
+/** « Lire » over the picture, while nothing plays. */
+const big = () => document.querySelector<HTMLButtonElement>(".hold-news-big");
 const press = (key: string, on: Element = dialog(), more: object = {}) => fireEvent.keyDown(on, { key, code: key === " " ? "Space" : key, ...more });
 const heading = () => screen.getByRole("heading", { level: 3 }).textContent;
 const ended = () => {
@@ -78,7 +80,7 @@ test("one version: its number in the title, how many new things and how long; th
   expect(video().getAttribute("poster")).toBe("/clips/0.13.0/comparer.webp");
   expect(video().muted).toBe(true);
   expect(play).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("button", { name: "Lire" })).toBeNull();
+  expect(big()).toBeNull();
   expect(screen.queryByText("Hold 0.13.0")).toBeNull();
 });
 
@@ -91,6 +93,14 @@ test("several versions: where the person comes from, and the clips under their v
   expect(screen.getByText("Hold 0.12.0").parentElement).toBe(screen.getByText("Hold 0.13.0").parentElement);
   fireEvent.click(button("3La barre de raccourcis0:11"));
   expect(video().getAttribute("src")).toBe("/clips/0.12.0/raccourcis.webm");
+});
+
+test("the version the person goes to is the installed one, the title's the notes'", () => {
+  show({ notes: [LATEST, BEFORE], from: "0.11.0", installed: "0.13.1" });
+  expect(screen.getByText("Vous passez de la 0.11.0 à la 0.13.1 · 3 nouveautés · 0:44")).toBeTruthy();
+  cleanup();
+  show({ installed: "0.13.1" });
+  expect(screen.getByRole("dialog", { name: "Quoi de neuf dans Hold 0.13.0" })).toBeTruthy();
 });
 
 test("a single new thing: no list, and « Fermer »", () => {
@@ -114,7 +124,7 @@ test("the end of a clip starts the next one and ticks the one left; the end of t
   expect(heading()).toBe("Un serveur derrière un bastion SSH");
   expect(play).toHaveBeenCalledTimes(2);
   expect(onClose).not.toHaveBeenCalled();
-  expect(button("Lire")).toBeTruthy();
+  expect(big()?.getAttribute("aria-label")).toBe("Lire");
 });
 
 test("the buttons: « Précédente » but on the first, « Passer » and « Suivante » but on the last, « Terminer » there", () => {
@@ -164,7 +174,7 @@ test("← and → change clips, Espace plays and pauses, Échap closes", () => {
   expect(heading()).toBe("Comparer avec un serveur");
   expect(press(" ")).toBe(false);
   expect(video().paused).toBe(true);
-  expect(button("Lire")).toBeTruthy();
+  expect(big()?.getAttribute("aria-label")).toBe("Lire");
   press(" ");
   expect(video().paused).toBe(false);
   // (a key held since before, or with a modifier, is not one of the page's; the WebView gets none either)
@@ -188,6 +198,32 @@ test("Espace on « Suivante » is the button's: one clip further, and it plays",
   expect(heading()).toBe("Un serveur derrière un bastion SSH");
   expect(video().paused).toBe(false);
   expect(document.activeElement).toBe(next);
+});
+
+test("↑ ↓ PgUp PgDn scroll the page while the focus is on it, held down too; on a button they are left alone", () => {
+  show();
+  const body = document.querySelector<HTMLElement>(".hold-news-body")!;
+  expect(press("PageDown")).toBe(false);
+  const page = body.scrollTop;
+  expect(press("ArrowDown", dialog(), { repeat: true })).toBe(false);
+  const line = body.scrollTop - page;
+  expect(line).toBeGreaterThan(0);
+  expect(page).toBeGreaterThan(line);
+  press("ArrowUp");
+  expect(body.scrollTop).toBe(page);
+  press("PageUp");
+  expect(body.scrollTop).toBe(0);
+  expect(press("ArrowDown", button("Suivante"))).toBe(true);
+  expect(body.scrollTop).toBe(0);
+});
+
+test("the play button says what it does; the bar is not read out, the time says it", () => {
+  show();
+  expect(button("Mettre en pause").title).toBe("Mettre en pause (Espace)");
+  fireEvent.click(button("Mettre en pause"));
+  expect(document.querySelector<HTMLElement>(".hold-news-play")!.title).toBe("Lire (Espace)");
+  expect(document.querySelector(".hold-news-play")!.getAttribute("aria-label")).toBe("Lire");
+  expect(document.querySelector(".hold-news-track")!.getAttribute("aria-hidden")).toBe("true");
 });
 
 test("Tab goes round the page", () => {
@@ -221,19 +257,19 @@ test("without animations nothing starts by itself: the still picture and « Lire
   expect(play).not.toHaveBeenCalled();
   press("ArrowRight");
   expect(play).not.toHaveBeenCalled();
-  const start = button("Lire");
+  const start = big()!;
   start.focus();
   fireEvent.click(start);
   expect(play).toHaveBeenCalledTimes(1);
   // (« Lire » is gone: the keyboard stays in the page)
-  expect(screen.queryByRole("button", { name: "Lire" })).toBeNull();
+  expect(big()).toBeNull();
   expect(document.activeElement).toBe(dialog());
 });
 
 test("a clip the WebView refuses to start shows « Lire »", async () => {
   play.mockImplementationOnce(() => Promise.reject(new Error("refused")));
   show();
-  expect(await screen.findByRole("button", { name: "Lire" })).toBeTruthy();
+  await waitFor(() => expect(big()).not.toBeNull());
 });
 
 test.each([
@@ -247,7 +283,7 @@ test.each([
   expect(screen.getByText("Le texte ci-dessous dit l’essentiel.")).toBeTruthy();
   expect(screen.getByText("0:00 / 0:00")).toBeTruthy();
   expect(document.querySelector("video")).toBeNull();
-  expect((button("Lire ou mettre en pause (Espace)") as HTMLButtonElement).disabled).toBe(true);
+  expect((button("Lire") as HTMLButtonElement).disabled).toBe(true);
   expect(heading()).toBe("Comparer avec un serveur");
   press(" ");
   press("ArrowRight");

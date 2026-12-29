@@ -46,6 +46,7 @@ import { Sidebar } from "./views/Sidebar";
 import { TitleBar } from "./views/TitleBar";
 import { Viewer, type ViewerHandle } from "./views/Viewer";
 import { WhatsNew } from "./views/WhatsNew";
+import { version } from "../package.json";
 
 /**
  * A name or a path as the command line writes it: between quotes when it has a space.
@@ -115,7 +116,8 @@ export function lettersFor(letters: Letters, lineShown: boolean): Letters {
  * is over everything but the operations' windows, and nothing reaches the panes while it is open.
  * The « Agents » panel (its indicator, Ctrl Maj J) is open or closed here alone; its questions are
  * among the operations' ones. « Quoi de neuf » (`whatsNew.open`, after an update) is over the panes and the title bar, and
- * under any window or question, which it waits for.
+ * under any window or question: it waits for one open at start to close, and stays drawn under those that come later.
+ * Hold's key to quit acts from it.
  * @returns The window's content.
  */
 export function App() {
@@ -170,6 +172,9 @@ export function App() {
   const covered = windowOpen || news !== null;
   // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
   const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
+  // « Quoi de neuf » is drawn once nothing is in front of it, then until it closes: its clip and its place are kept
+  const [newsDrawn, setNewsDrawn] = useState(false);
+  if (newsDrawn ? news === null : news !== null && !windowOpen && maskOn === null) setNewsDrawn(!newsDrawn);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
   // shows is read with its table)
   useLayoutEffect(() => {
@@ -681,6 +686,18 @@ export function App() {
       search: { field: searchField.current?.field() ?? null },
     }));
   }, [act, openUsage, released]);
+  // Hold can be quit from « Quoi de neuf », which comes back at the next start (the page keeps every other key)
+  const quits = newsDrawn && !windowOpen;
+  useEffect(() => {
+    if (!quits) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (matchKey(keymap.current, pressOf(event)) !== "quit") return;
+      event.preventDefault();
+      if (!event.repeat) act("quit");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [quits, act]);
   // the mouse's side buttons: back and forward in the pane under the pointer (decision 143)
   useEffect(
     () =>
@@ -835,11 +852,13 @@ export function App() {
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {/* (before the windows: each of them is drawn over it) */}
-      {news && (
+      {news && newsDrawn && (
         <WhatsNew
           notes={news.notes}
           {...(news.from !== null && { from: news.from })}
-          behind={windowOpen || maskOn !== null}
+          installed={version}
+          // (never the mask dialog: it is this window's own, and the page keeps its keys, Num+ and Num-)
+          behind={windowOpen}
           onClose={(keep) => send("whats_new_close", intents.whatsNewClose(keep))}
         />
       )}

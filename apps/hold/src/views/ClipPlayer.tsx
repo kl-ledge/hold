@@ -91,6 +91,7 @@ export function ClipPlayer({
   useEffect(onFace, [playing, broken, onFace]);
 
   const total = broken ? 0 : Number.isFinite(length) && length > 0 ? length : seconds;
+  const does = playing && !broken ? "Mettre en pause" : "Lire";
   const readTime = () => setTime(media.current?.currentTime ?? 0);
   const readLength = () => setLength(media.current?.duration ?? Number.NaN);
   const seek = (event: React.MouseEvent) => {
@@ -138,17 +139,11 @@ export function ClipPlayer({
         )}
       </div>
       <div className="hold-news-ctrl">
-        <button
-          type="button"
-          className="hold-news-play"
-          aria-label="Lire ou mettre en pause (Espace)"
-          title="Lire ou mettre en pause (Espace)"
-          disabled={broken}
-          onClick={toggle}
-        >
+        <button type="button" className="hold-news-play" aria-label={does} title={`${does} (Espace)`} disabled={broken} onClick={toggle}>
           {playing && !broken ? PAUSE : PLAY}
         </button>
-        <div className="hold-news-track" onClick={seek}>
+        {/* (the time beside it says the same) */}
+        <div className="hold-news-track" aria-hidden="true" onClick={seek}>
           <i style={{ width: `${total > 0 ? Math.min(100, (time / total) * 100) : 0}%` }} />
         </div>
         <span className="hold-news-time">

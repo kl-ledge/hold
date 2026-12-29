@@ -6,6 +6,7 @@ import diskUsage from "../../../crates/hold-core/tests/fixtures/disk_usage.json"
 import linkFixture from "../../../crates/hold-core/tests/fixtures/link.json";
 import rows from "../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../crates/hold-core/tests/fixtures/snapshot.json";
+import { version } from "../package.json";
 import type { Snapshot } from "./lib/snapshot";
 
 const answers: Record<string, unknown> = { get_snapshot: fixture, rows };
@@ -1857,6 +1858,78 @@ test("a window or a question is in front of « Quoi de neuf », which has the ke
       expect(news()!.hasAttribute("inert"), what).toBe(false);
       expect(document.activeElement, what).toBe(news());
     }
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("a window open at start: « Quoi de neuf » is drawn once it closes, and stays drawn under the next one", async () => {
+  answers.get_snapshot = withNews({ link: linkFixture.link });
+  try {
+    render(<App />);
+    const window = await screen.findByRole("dialog", { name: "Créer un lien vers 2 éléments" });
+    expect(news()).toBeNull();
+    // (another one follows it at once: still not)
+    act(() => push(withNews({ ops: ownConflict().ops })));
+    expect(window.isConnected).toBe(false);
+    expect(news()).toBeNull();
+    act(() => push(withNews()));
+    const page = news()!;
+    expect(document.activeElement).toBe(page);
+    act(() => push(withNews({ link: linkFixture.link })));
+    expect(news()).toBe(page);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("the mask dialog open: « Quoi de neuf » waits for it too, and Num+ opens none over the page", async () => {
+  render(<App />);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "berth" })).toBeTruthy());
+  down({ key: "+", code: "NumpadAdd" });
+  act(() => push(withNews()));
+  expect(news()).toBeNull();
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Marquer" }), { key: "Escape" });
+  expect(document.activeElement).toBe(news());
+  fireEvent.keyDown(news()!, { key: "+", code: "NumpadAdd" });
+  down({ key: "+", code: "NumpadAdd" });
+  expect(screen.queryByRole("dialog", { name: "Marquer" })).toBeNull();
+});
+
+test("the key that quits does so from « Quoi de neuf », which stays open; not from under a window", async () => {
+  // (Quitter on another key than Alt F4: the table says which)
+  const keymap = fixture.keymap.map((b) => (b.action === "quit" ? { ...b, keys: "Ctrl+Shift+Q" } : b));
+  answers.get_snapshot = withNews({ keymap });
+  try {
+    render(<App />);
+    await waitFor(() => expect(news()).not.toBeNull());
+    const q = { key: "Q", code: "KeyQ", ctrlKey: true, shiftKey: true };
+    for (const from of [news()!, document.body]) {
+      invoke.mockClear();
+      fireEvent.keyDown(from, { key: "F4", code: "F4", altKey: true });
+      expect(sent("act")).toEqual([]);
+      expect(fireEvent.keyDown(from, q)).toBe(false);
+      fireEvent.keyDown(from, { ...q, repeat: true });
+      expect(sent("act")).toEqual([["act", { action: "quit", pageRows: expect.any(Number) as number, columns: 1 }]]);
+    }
+    expect(sent("whats_new_close")).toEqual([]);
+    expect(news()).not.toBeNull();
+    act(() => push(withNews({ keymap, link: linkFixture.link })));
+    invoke.mockClear();
+    fireEvent.keyDown(document.body, q);
+    expect(sent("act")).toEqual([]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("« Quoi de neuf » says the installed version", async () => {
+  const { latest } = fixture.whatsNew;
+  const notes = ["0.0.3", "0.0.2"].map((v) => ({ ...latest, version: v }));
+  answers.get_snapshot = withNews({ whatsNew: { latest, open: { from: "0.0.1", notes } } });
+  try {
+    render(<App />);
+    expect(await screen.findByText(new RegExp(`^Vous passez de la 0\\.0\\.1 à la ${version.replaceAll(".", "\\.")} · 2 nouveautés`))).toBeTruthy();
   } finally {
     answers.get_snapshot = fixture;
   }

@@ -1,8 +1,10 @@
 //! « Quoi de neuf » in the state: when the page opens, what closing it keeps, and the
 //! version seen in the settings.
 
+use super::agent_ops_tests::copy;
 use super::*;
 use crate::keymap::Action;
+use crate::ops::view::DialogKind;
 use crate::whats_new::{Feature, Notes, Origin};
 
 fn notes(version: &str) -> Notes {
@@ -209,4 +211,26 @@ fn no_key_reaches_the_panes() {
     let _ = core.whats_new_close(true);
     let _ = core.act(Action::OtherPane, 10, 1);
     assert_ne!(core.snapshot().active_pane, before);
+}
+
+/// Alt F4 on the page, or the taskbar's close: Hold ends, and the page comes back at the next start.
+#[test]
+fn hold_quits_with_the_page_open() {
+    let mut core = opened();
+    assert!(core.act(Action::Quit, 0, 1).quit);
+    assert_eq!(open(&core), Some(vec!["0.13.0".to_string()]));
+    assert_eq!(seen(&core).as_deref(), Some("0.12.0"));
+}
+
+#[test]
+fn quitting_with_the_page_open_asks_for_the_work_under_way() {
+    let mut core = opened();
+    let agent = core.agent_joined("claude-code");
+    let _ = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    assert!(!core.act(Action::Quit, 0, 1).quit);
+    assert_eq!(core.snapshot().dialog.unwrap().kind, DialogKind::Quit);
+    assert_eq!(open(&core), Some(vec!["0.13.0".to_string()]));
+    let _ = core.dialog_cancel(core.dialog_shown());
+    assert_eq!(core.snapshot().dialog, None);
+    assert_eq!(open(&core), Some(vec!["0.13.0".to_string()]));
 }

@@ -6,28 +6,35 @@ import { Logo } from "./Logo";
 import { keepFocus, keepRun, tabWithin } from "./modalKeys";
 import { clock } from "./PreviewMedia";
 
+/** What the keys scroll the page by, in pixels: a line, a page of the smallest window. */
+const SCROLL: Readonly<Record<string, number>> = { ArrowDown: 40, ArrowUp: -40, PageDown: 200, PageUp: -200 };
+
 /**
  * « Quoi de neuf » (mockup `docs/mockups/quoi-de-neuf`): what the last versions bring, a short clip and a sentence or two
  * for each new thing, over the whole window. The first clip starts by itself, the next one follows, the last one stays on
  * its last picture; with Windows' animations off nothing starts by itself. At the right, the list: the clip in front, a
  * tick on those seen, under their version when there are several; none for a single new thing. ← and → change clips,
- * Espace plays or pauses, Échap closes; on a button Espace and Entrée are the button's. The keyboard stays in the page.
+ * Espace plays or pauses, Échap closes; on a button Espace and Entrée are the button's. ↑ ↓ PgUp PgDn scroll it in a low
+ * window. The keyboard stays in the page.
  * It asks nothing of Hold: `onClose` does.
- * @param props - `notes`, newest version first; `from`, the version the person comes from, given with several; `again`,
- * opened again by hand: no box to check; `behind`, a window or a question is in front: the clip pauses, no key is
- * handled and nothing is clicked, then it goes on and has the keyboard again; `onClose`, told whether « Ne plus
- * afficher pour cette version » is checked (`true` without the box).
+ * @param props - `notes`, newest version first; `from`, the version the person comes from, given with several, and
+ * `installed`, the one that runs, which may be newer than its notes; `again`, opened again by hand: no box to check;
+ * `behind`, a window or a question is in front: the clip pauses, no key is handled and nothing is clicked, then it goes
+ * on and has the keyboard again; `onClose`, told whether « Ne plus afficher pour cette version » is checked (`true`
+ * without the box).
  * @returns The page over the window.
  */
 export function WhatsNew({
   notes,
   from,
+  installed,
   again = false,
   behind,
   onClose,
 }: {
   notes: WhatsNewNotes[];
   from?: string;
+  installed: string;
   again?: boolean;
   behind: boolean;
   onClose: (keep: boolean) => void;
@@ -62,7 +69,7 @@ export function WhatsNew({
   const several = notes.length > 1;
   const total = clips.reduce((sum, { seconds }) => sum + seconds, 0);
   const count = one ? "Une nouveauté" : `${clips.length} nouveautés`;
-  const jump = from === undefined ? "" : `Vous passez de la ${from} à la ${clips[0]!.version} · `;
+  const jump = from === undefined ? "" : `Vous passez de la ${from} à la ${installed} · `;
 
   const go = (to: number) => {
     if (to < 0 || to >= clips.length || to === at) return;
@@ -74,9 +81,14 @@ export function WhatsNew({
     if (behind || !page.current || tabWithin(page.current, event)) return;
     const { key, target } = event;
     const onControl = target instanceof HTMLButtonElement || target instanceof HTMLInputElement;
+    // (from a button, the WebView scrolls)
+    const by = target === page.current ? SCROLL[key] : undefined;
     if (event.ctrlKey || event.altKey || event.metaKey || /^F\d+$/.test(key)) {
       // (the WebView's own: F5, Ctrl R, Alt ←)
       event.preventDefault();
+    } else if (by !== undefined) {
+      event.preventDefault();
+      if (body.current) body.current.scrollTop += by;
     } else if (event.repeat) {
       // (a key held down acts once, one held since a question that closed not at all)
       if (key === " " || key === "Enter") event.preventDefault();
