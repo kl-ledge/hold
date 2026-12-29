@@ -26,6 +26,7 @@ use hold_core::keymap::Action;
 use hold_core::open_request::OpenRequest;
 use hold_core::settings::{self, LoadOutcome, Settings, Unreadable};
 use hold_core::state::{Core, Effects, Env, SettingsFile};
+use hold_core::whats_new::{self, Origin};
 use hold_engine::agents::AgentSources;
 use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::disk_usage::Measurer;
@@ -227,6 +228,8 @@ struct Loaded {
     start: Option<SettingsStart>,
     /// A file is there, or was, and nothing of it could be used: what it said is not known.
     unusable: bool,
+    /// Where `settings` come from, which decides what « Quoi de neuf » shows.
+    origin: Origin,
 }
 
 fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
@@ -236,6 +239,7 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
         file: SettingsFile::NotKept,
         start: None,
         unusable,
+        origin: Origin::NotKept,
     };
     let Some(path) = path else {
         log("settings: no %APPDATA%, settings not kept");
@@ -254,6 +258,7 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
                     unwritten: false,
                 }),
                 unusable: false,
+                origin: Origin::FirstRun,
             };
         }
         Err(e) => {
@@ -276,6 +281,7 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
                     unwritten: false,
                 }),
                 unusable: false,
+                origin: Origin::Kept,
             }
         }
         Err(Unreadable::Newer { found }) => {
@@ -312,6 +318,7 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
                         unwritten: false,
                     }),
                     unusable: true,
+                    origin: Origin::SetAside,
                 }
             }
             other => {
@@ -393,6 +400,13 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         known_key: Arc::new(hold_remote::sftp::known_key),
     };
     let mut core = Core::new(settings, home(), env);
+    // (before the hub and any start: what a first run keeps, a Hold that stays hidden keeps too;
+    // the page waits for the start that has a window)
+    core.whats_new_from(
+        whats_new::embedded(),
+        env!("CARGO_PKG_VERSION"),
+        loaded.origin,
+    );
     core.set_settings_file(loaded.file, loaded.notes);
     if loaded.unusable {
         core.hold_agents();
@@ -674,6 +688,32 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         let unreadable = load();
         assert!(unreadable.unusable && unreadable.file == SettingsFile::NotKept);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Each way of reading the settings says where they come from (« Quoi de neuf »).
+    #[test]
+    fn the_settings_say_where_they_come_from() {
+        let dir = std::env::temp_dir().join(format!("hold-app-origin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let load = || load_settings(&|_| {}, Some(path.clone()));
+        let with = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            load()
+        };
+
+        let none = load_settings(&|_| {}, None);
+        assert_eq!(none.origin, Origin::NotKept, "no %APPDATA%");
+        assert_eq!(load().origin, Origin::FirstRun);
+        assert_eq!(with(r#"{ "version": 3 }"#).origin, Origin::Kept);
+        let newer = with(r#"{ "version": 9999 }"#);
+        assert_eq!(newer.origin, Origin::NotKept, "a newer Hold's");
+        assert_eq!(with(r#"{ "version": 3, "#).origin, Origin::SetAside);
+        // (it was moved aside; a folder in its place cannot be read)
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(load().origin, Origin::NotKept, "cannot be read");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

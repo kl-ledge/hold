@@ -213,6 +213,8 @@ export const intents = {
   installUpdate: () => intent<void>("install_update"),
   /** Looks for an update now (« Rechercher », Paramètres › À propos); the snapshot shows what it finds. */
   checkForUpdate: () => invoke<void>("check_for_update"),
+  /** « Quoi de neuf » closed: `keep` (« Ne plus afficher ») stops it coming back for this version. */
+  whatsNewClose: (keep: boolean) => intent<void>("whats_new_close", { keep }),
 };
 
 // ---- Lot 3, task 7: the operations' intents the views send ----
