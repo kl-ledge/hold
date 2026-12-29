@@ -447,6 +447,14 @@ impl Renamed {
         }
     }
 
+    /// The item now at `path` is gone: the key of the path it had before them all.
+    fn forget(&mut self, path: &Path) -> String {
+        let now = path::key(path);
+        let was = self.was.remove(&now).unwrap_or(now);
+        self.to.remove(&was);
+        was
+    }
+
     /// The item renamed that `hit` is, or is in, and where it is now.
     fn of(&self, hit: &Path) -> Option<(PathBuf, &PathBuf)> {
         if self.to.is_empty() {
@@ -1175,9 +1183,20 @@ impl Core {
     pub(super) fn results_follow(&mut self, work: &Work, outcome: &Outcome, fx: &mut Effects) {
         let mut gone: Vec<PathBuf> = Vec::new();
         let mut renamed = Renamed::default();
+        // (for a flat view, a file moved to another of its folders is still in it)
+        let mut moved = Renamed::default();
+        let mut moved_gone: HashSet<String> = HashSet::new();
         for d in &outcome.done {
             match d {
-                Done::Moved { from, .. } | Done::Binned { from, .. } => gone.push(from.clone()),
+                Done::Moved { from, to } => {
+                    gone.push(from.clone());
+                    moved.add(&[(from.clone(), to.clone())]);
+                }
+                Done::Binned { from, .. } => {
+                    gone.push(from.clone());
+                    // (one that came there meanwhile, replaced in its turn)
+                    moved_gone.insert(moved.forget(from));
+                }
                 Done::Renamed { from, to } => renamed.add(&[(from.clone(), to.clone())]),
                 Done::RenamedAll { dir, names } => {
                     let at = |name| path::join(dir, name);
@@ -1215,14 +1234,24 @@ impl Core {
                 };
                 let before = r.hits.len();
                 let mut changed = false;
+                let stays = |hit: &Path| {
+                    let to = moved.of(hit).map(|(_, to)| to);
+                    let root = tab.flat.as_deref().map(|f| f.root.as_path());
+                    to.zip(root)
+                        .is_some_and(|(to, root)| path::below(root, to).is_some())
+                        && !with_parents(hit).any(|p| moved_gone.contains(&path::key(&p)))
+                };
                 r.hits.retain(|e| {
                     let hit = Path::new(&*e.name);
-                    gone.is_empty() || !with_parents(hit).any(|p| gone.contains(&path::key(&p)))
+                    stays(hit)
+                        || gone.is_empty()
+                        || !with_parents(hit).any(|p| gone.contains(&path::key(&p)))
                 });
                 changed |= r.hits.len() != before;
                 for e in &mut r.hits {
                     let hit = PathBuf::from(&*e.name);
-                    if let Some((from, to)) = renamed.of(&hit)
+                    if let Some((from, to)) =
+                        (renamed.of(&hit)).or_else(|| moved.of(&hit).filter(|_| tab.flat.is_some()))
                         && let Some(rest) = path::below(&from, &hit)
                     {
                         let new = match rest.as_str() {

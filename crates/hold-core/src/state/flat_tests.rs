@@ -961,3 +961,98 @@ fn names_swapped_are_followed_once() {
     );
     assert_eq!(sized[2], (r"D:\Projets\a.pdf", 20));
 }
+
+/// One file, the box unchecked: what is typed may be its new name, as from a folder.
+#[test]
+fn one_file_can_take_the_name_typed() {
+    use crate::ops::{FromFlat, Mode, OnConflict, Source, Work, check};
+    let one = |keep| {
+        let source = Source {
+            path: r"D:\Factures\2025\a.pdf".into(),
+            name: r"D:\Factures\2025\a.pdf".into(),
+            is_dir: false,
+        };
+        let from = FromFlat {
+            root: r"D:\Factures".into(),
+            keep,
+        };
+        let dest = PathBuf::from(r"E:\neuf.pdf");
+        match check::from_flat(vec![source], dest, Mode::Copy, OnConflict::Ask, from) {
+            Ok(Work::Transfer { flat, .. }) => flat.is_some(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!([one(false), one(true)], [false, true]);
+}
+
+/// Ctrl M: a name one of the view's folders has is refused in the window.
+#[test]
+fn ctrl_m_refuses_the_name_of_a_folder_of_the_view() {
+    let (mut core, _) = flat();
+    on(&mut core, "a.pdf");
+    act(&mut core, Action::MultiRename);
+    let id = core.snapshot().multi_rename.unwrap().id;
+    core.multi_rename_set(
+        id,
+        crate::multi_rename::RenameMask {
+            name: "2024".into(),
+            ext: String::new(),
+            ..Default::default()
+        },
+    );
+    let lines = core.multi_rename_lines(id, 0, 10).unwrap().lines;
+    assert!(lines[0].refusal.is_some(), "{lines:?}");
+}
+
+/// F6 to another folder of the view: the row follows its file; the one it replaced goes.
+#[test]
+fn a_file_moved_within_the_view_stays_in_it() {
+    use crate::ops::{Done, Outcome};
+    let names = |done: Vec<Done>| {
+        let mut core = invoices();
+        mark_invoices(&mut core);
+        act(&mut core, Action::MultiRename);
+        let id = core.snapshot().multi_rename.unwrap().id;
+        core.multi_rename_set(
+            id,
+            crate::multi_rename::RenameMask {
+                find: "contrat".into(),
+                replace: "z".into(),
+                ..Default::default()
+            },
+        );
+        // (any operation: only what it did is followed)
+        let job = core.multi_rename_confirm(id).ops.remove(0);
+        let fx = core.on_op_done(
+            job.id,
+            Outcome {
+                done,
+                ..Outcome::default()
+            },
+        );
+        let rows = fx.results[0].entries.as_ref().unwrap();
+        let mut names: Vec<String> = rows.iter().map(|e| e.name.to_string()).collect();
+        names.sort_unstable();
+        names
+    };
+    let moved = |from: &str, to: &str| Done::Moved {
+        from: from.into(),
+        to: to.into(),
+    };
+    let tri = r"D:\Factures\Tri\contrat.pdf";
+    let one = r"D:\Factures\2025\Énergie\contrat.pdf";
+    let two = r"D:\Factures\2026\Garanties\contrat.pdf";
+    let rows = names(vec![moved(one, tri)]);
+    assert_eq!(rows.len(), 4);
+    assert!(rows.contains(&tri.to_string()), "{rows:?}");
+    // out of it: gone
+    assert_eq!(names(vec![moved(one, r"E:\contrat.pdf")]).len(), 3);
+    // the second replaced the first
+    let binned = Done::Binned {
+        from: tri.into(),
+        bin: r"D:\$Recycle.Bin\x".into(),
+    };
+    let rows = names(vec![moved(one, tri), binned, moved(two, tri)]);
+    assert_eq!(rows.iter().filter(|r| *r == tri).count(), 1, "{rows:?}");
+    assert_eq!(rows.len(), 3);
+}

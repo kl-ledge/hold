@@ -50,6 +50,18 @@ impl FromFlat {
         let mut parts: Vec<(usize, PathBuf, Vec<Source>)> = Vec::new();
         let mut at: HashMap<(String, usize), usize> = HashMap::new();
         let mut times: HashMap<String, usize> = HashMap::new();
+        // (to a folder of the flat view itself, the place of a file can be that of another one still
+        // to go: that one goes first, or it would be replaced and the wrong file go on in its turn)
+        let mut sources: Vec<&Source> = sources.iter().collect();
+        if path::below(&self.root, dest).is_some() {
+            match self.keep {
+                true => sources
+                    .sort_by_key(|s| std::cmp::Reverse(path::key(&s.path).matches('\\').count())),
+                false => sources.sort_by_key(|s| {
+                    !path::parent(&s.path).is_some_and(|up| path::same(&up, dest))
+                }),
+            }
+        }
         for source in sources {
             let folder = self.folder(dest, &source.path);
             let time = times
@@ -246,6 +258,24 @@ mod tests {
         for same in [OnConflict::Ask, OnConflict::Skip, OnConflict::ReplaceSame] {
             assert_eq!(rules(same), [same, same]);
         }
+    }
+
+    /// To a folder of the view itself: a file whose place another would take goes before it.
+    #[test]
+    fn a_file_in_the_way_of_another_goes_first() {
+        let list = sources(&[r"D:\F\f.txt", r"D:\F\z\f.txt"]);
+        let order = |keep| {
+            let from = FromFlat {
+                root: PathBuf::from(r"D:\F"),
+                keep,
+            };
+            (from.parts(&list, Path::new(r"D:\F\z")).into_iter())
+                .flat_map(|p| p.sources.into_iter().map(move |s| (s.path, p.again)))
+                .collect::<Vec<_>>()
+        };
+        let (top, below) = (PathBuf::from(r"D:\F\f.txt"), PathBuf::from(r"D:\F\z\f.txt"));
+        assert_eq!(order(true), [(below.clone(), false), (top.clone(), false)]);
+        assert_eq!(order(false), [(below, false), (top, true)]);
     }
 
     #[test]

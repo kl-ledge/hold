@@ -161,6 +161,21 @@ impl Core {
             .filter(|e| !chosen.contains(&*e.name))
             .map(below)
             .collect();
+        // (a flat view lists no folder: those its files are in have their names too)
+        let mut others: Vec<String> = others;
+        if flat.is_some() {
+            let mut folders: HashSet<String> = HashSet::new();
+            for e in entries.iter() {
+                let mut whole = below(e);
+                while let Some((up, _)) = whole.rsplit_once('\\') {
+                    if !folders.insert(up.to_string()) {
+                        break;
+                    }
+                    whole = up.to_string();
+                }
+            }
+            others.extend(folders);
+        }
         let parent = path::file_name(&dir).unwrap_or_default().to_string();
         let tab = tab.id;
         let mut win = MultiRenameWin {
