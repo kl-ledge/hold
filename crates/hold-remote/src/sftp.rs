@@ -145,10 +145,7 @@ impl Params {
         };
         let home = std::env::home_dir();
         let ssh = home.as_ref().map(|h| h.join(".ssh"));
-        let file = ssh
-            .as_ref()
-            .and_then(|d| std::fs::read_to_string(d.join("config")).ok())
-            .unwrap_or_default();
+        let file = home.as_deref().map(ssh_config::read).unwrap_or_default();
         let found = ssh_config::host_config(&file, host);
         let expand = |p: &str| match &home {
             Some(h) => ssh_config::expand(p, h),

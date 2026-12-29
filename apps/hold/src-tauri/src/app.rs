@@ -213,7 +213,7 @@ fn home() -> PathBuf {
 /// The account's `~/.ssh/config`, as it is now; empty when missing or unreadable.
 fn ssh_config() -> String {
     std::env::home_dir()
-        .and_then(|home| std::fs::read_to_string(home.join(".ssh").join("config")).ok())
+        .map(|home| hold_core::remote::ssh_config::read(&home))
         .unwrap_or_default()
 }
 

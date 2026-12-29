@@ -97,8 +97,6 @@ pub enum Refusal {
         name: String,
         /// `bastion.exemple.fr:22`.
         address: String,
-        /// The server the bastion's secrets are kept for ([`super::Hop::server`]).
-        server: String,
         /// What it answered, or what it asks for.
         refusal: Box<Refusal>,
     },
@@ -120,6 +118,9 @@ pub enum Refusal {
     ManyBastions,
     /// The connection's bastion is not in the saved list: nothing was tried.
     BastionGone,
+    /// The `ProxyJump` of `~/.ssh/config` does not read, or names what Hold will not hand to
+    /// `ssh`: nothing was tried.
+    ProxyJumpUnread,
 }
 
 /// « Ce serveur ne propose pas le chiffrement. » (spec, « Certificats TLS »).
@@ -400,7 +401,6 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             name: bastion,
             address,
             refusal,
-            ..
         } => match refusal.as_ref() {
             Refusal::Unreachable => alert(
                 &format!("Le bastion {bastion} ("),
@@ -443,6 +443,11 @@ pub fn refusal_alert(refusal: &Refusal, connection: &Connection) -> Option<Alert
             &format!(
                 "~/.ssh/config fait passer {name} par plusieurs bastions : Hold n'en suit qu'un."
             ),
+            String::new(),
+            String::new(),
+        ),
+        Refusal::ProxyJumpUnread => alert(
+            &format!("Le ProxyJump de {name} dans ~/.ssh/config n'est pas lisible."),
             String::new(),
             String::new(),
         ),
@@ -745,7 +750,6 @@ mod tests {
         let at = |refusal| Refusal::AtBastion {
             name: "Bastion prod".into(),
             address: "bastion.exemple.fr:22".into(),
-            server: "ssh://alice@bastion.exemple.fr:22".into(),
             refusal: Box::new(refusal),
         };
         let to = || "srv-interne.exemple.lan:22".to_string();
@@ -806,6 +810,10 @@ mod tests {
             }))
             .0,
             r"Clé du bastion Bastion prod introuvable : C:\Users\Alice\.ssh\id_bastion"
+        );
+        assert_eq!(
+            said(&Refusal::ProxyJumpUnread).0,
+            "Le ProxyJump de srv-interne dans ~/.ssh/config n'est pas lisible."
         );
         // what a window asks, of the bastion as of the server
         for asked in [

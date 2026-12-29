@@ -154,6 +154,12 @@ impl Bastion {
     /// The refusal under « Adresse » (or « Port »). A password written in the address is
     /// refused, so that it never reaches `settings.json`.
     pub fn parse_address(text: &str) -> Result<(String, String, u16), FieldError> {
+        let (user, host, port) = Self::parse_place(text)?;
+        Ok((user, host, port.unwrap_or(22)))
+    }
+
+    /// [`Self::parse_address`], the port only when written.
+    pub(super) fn parse_place(text: &str) -> Result<(String, String, Option<u16>), FieldError> {
         let text = text.trim();
         // an URL (`ssh://…`), not an address: its `:` is no password's
         if text.contains("://") {
@@ -187,8 +193,7 @@ impl Bastion {
             }
             (host, port)
         };
-        let port = port.unwrap_or(22);
-        match address_refusal(user, host, port) {
+        match address_refusal(user, host, port.unwrap_or(22)) {
             Some(e) => Err(e),
             None => Ok((user.to_string(), host.to_string(), port)),
         }

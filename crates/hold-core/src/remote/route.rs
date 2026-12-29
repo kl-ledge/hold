@@ -9,9 +9,6 @@ use super::{
 };
 use connection::SftpAuth;
 
-/// Why a `ProxyJump` that does not read is refused.
-const PROXY_JUMP_UNREAD: &str = "le ProxyJump de ~/.ssh/config n'est pas lisible.";
-
 /// The bastion a connection goes through: one of the saved list, or the `ProxyJump` of
 /// `~/.ssh/config`. Never a secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,9 +69,9 @@ impl From<&Bastion> for Hop {
 /// # Errors
 ///
 /// [`Refusal::BastionGone`] for a bastion chosen that is not in the list, or that was written
-/// by hand with an address Hold would not take; [`Refusal::ManyBastions`] for a chain; a
-/// [`Refusal::Refused`] for a `ProxyJump` that does not read. None of them may be answered by
-/// a direct connection.
+/// by hand without a host or with an address Hold would not take; [`Refusal::ManyBastions`]
+/// for a chain; [`Refusal::ProxyJumpUnread`] for a `ProxyJump` that does not read. None of them
+/// may be answered by a direct connection.
 pub fn route(
     c: &Connection,
     bastions: &Bastions,
@@ -87,7 +84,7 @@ pub fn route(
         return jump_of(host, ssh_config);
     };
     let bastion = (bastions.find(chosen))
-        .filter(|b| b.is_safe())
+        .filter(|b| !b.host.is_empty() && b.is_safe())
         .ok_or(Refusal::BastionGone)?;
     alone(&bastion.host, ssh_config)?;
     Ok(Some(Hop::from(bastion)))
@@ -103,7 +100,7 @@ pub fn jump_of(host: &str, ssh_config: &str) -> Result<Option<Hop>, Refusal> {
     match host_config(ssh_config, host).proxy_jump {
         None | Some(Jump::Direct) => Ok(None),
         Some(Jump::Many) => Err(Refusal::ManyBastions),
-        Some(Jump::Unreadable) => Err(unread()),
+        Some(Jump::Unreadable) => Err(Refusal::ProxyJumpUnread),
         Some(Jump::One { user, host, port }) => {
             alone(&host, ssh_config)?;
             Ok(Some(Hop {
@@ -124,14 +121,8 @@ pub fn jump_of(host: &str, ssh_config: &str) -> Result<Option<Hop>, Refusal> {
 fn alone(bastion: &str, ssh_config: &str) -> Result<(), Refusal> {
     match host_config(ssh_config, bastion).proxy_jump {
         None | Some(Jump::Direct) => Ok(()),
-        Some(Jump::Unreadable) => Err(unread()),
+        Some(Jump::Unreadable) => Err(Refusal::ProxyJumpUnread),
         Some(Jump::One { .. } | Jump::Many) => Err(Refusal::ManyBastions),
-    }
-}
-
-fn unread() -> Refusal {
-    Refusal::Refused {
-        why: PROXY_JUMP_UNREAD.to_string(),
     }
 }
 
@@ -152,6 +143,7 @@ mod tests {
                 entry("b1", "Bastion prod", "bastion.exemple.fr"),
                 entry("b2", "Bastion client", "client.exemple.fr"),
                 entry("b3", "À la main", "-oProxyCommand=calc"),
+                entry("b4", "Sans hôte", ""),
             ]),
             ..Settings::default()
         })
@@ -197,7 +189,7 @@ mod tests {
     #[test]
     fn route_never_goes_direct_when_the_bastion_is_gone() {
         // gone, unreadable, empty, or written by hand with an address ssh would read otherwise
-        for id in ["b9", "zz9", "", "b3"] {
+        for id in ["b9", "zz9", "", "b3", "b4"] {
             assert_eq!(via("", Some(id)), Err(Refusal::BastionGone), "{id}");
             assert_eq!(via(JUMP, Some(id)), Err(Refusal::BastionGone), "{id}");
         }
@@ -245,11 +237,7 @@ mod tests {
 
     #[test]
     fn route_refuses_a_proxy_jump_it_cannot_read() {
-        let unread = || {
-            Err(Refusal::Refused {
-                why: PROXY_JUMP_UNREAD.into(),
-            })
-        };
+        let unread = || Err(Refusal::ProxyJumpUnread);
         assert_eq!(via("ProxyJump -oProxyCommand=calc\n", None), unread());
         let chained = "Host bastion.exemple.fr rebond\n ProxyJump a b\nHost *.exemple.lan\n ProxyJump rebond\n";
         assert_eq!(via(chained, Some("b1")), unread());

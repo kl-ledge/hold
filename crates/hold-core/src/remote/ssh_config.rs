@@ -3,11 +3,9 @@
 //! whose patterns take the name typed. The first value given wins, as in `ssh`; every `IdentityFile`
 //! counts. `Match` blocks and `Include` are left out.
 
-use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 
 use super::Bastion;
-use super::address::split_port;
 
 /// The settings of `~/.ssh/config` for one host.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -43,6 +41,15 @@ pub enum Jump {
     /// A value that does not read, or that `ssh` or a shell would take otherwise (the rules
     /// of a bastion's address): to be refused, never dropped.
     Unreadable,
+}
+
+/// The `~/.ssh/config` of `home`, empty when missing or unreadable. A byte that is not UTF-8
+/// (a Windows-1252 accent in a comment) is replaced, never a reason to drop the file: its
+/// `ProxyJump` would be lost, and the connection made directly.
+pub fn read(home: &Path) -> String {
+    std::fs::read(home.join(".ssh").join("config"))
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default()
 }
 
 /// What `text` (a `~/.ssh/config`) says of `host`.
@@ -84,8 +91,13 @@ pub fn host_config(text: &str, host: &str) -> HostConfig {
     out
 }
 
-/// The value of a `ProxyJump` line.
+/// The value of a `ProxyJump` line; as `ssh` reads it, a `#` that starts a word ends it.
 fn jump(value: &str) -> Jump {
+    let comment = value
+        .match_indices('#')
+        .find(|&(at, _)| at == 0 || value[..at].ends_with(char::is_whitespace));
+    let value = comment.map_or(value, |(at, _)| &value[..at]);
+    let value = unquote(value.trim_end());
     if value.eq_ignore_ascii_case("none") {
         return Jump::Direct;
     }
@@ -96,14 +108,8 @@ fn jump(value: &str) -> Jump {
         Some(url) => url.strip_suffix('/').unwrap_or(url),
         None => value,
     };
-    let Ok((user, host, _)) = Bastion::parse_address(place) else {
+    let Ok((user, host, port)) = Bastion::parse_place(place) else {
         return Jump::Unreadable;
-    };
-    // (the port written, not the 22 the address takes without one; a bare IPv6 has none)
-    let after = place.rsplit_once('@').map_or(place, |(_, after)| after);
-    let port = match after.parse::<Ipv6Addr>() {
-        Ok(_) => None,
-        Err(_) => split_port(after).ok().and_then(|(_, port)| port),
     };
     Jump::One {
         user: (!user.is_empty()).then_some(user),
@@ -254,6 +260,25 @@ Match host other
     }
 
     #[test]
+    fn a_byte_that_is_not_utf_8_does_not_empty_the_file() {
+        let home = std::env::temp_dir().join(format!("hold-ssh-config-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        // « é » as Windows-1252 writes it
+        std::fs::write(
+            home.join(".ssh").join("config"),
+            b"# acc\xe8s priv\xe9\nProxyJump rebond.exemple.fr\n",
+        )
+        .unwrap();
+        let text = read(&home);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(matches!(
+            host_config(&text, "srv").proxy_jump,
+            Some(Jump::One { .. })
+        ));
+        assert_eq!(read(&home), "", "missing: empty");
+    }
+
+    #[test]
     fn proxy_jump_forms() {
         let of = |value: &str| host_config(&format!("ProxyJump {value}\n"), "srv").proxy_jump;
         let one = |user: Option<&str>, host: &str, port| {
@@ -281,6 +306,12 @@ Match host other
         );
         assert_eq!(of("2001:db8::1"), one(None, "2001:db8::1", None));
         assert_eq!(of("none"), Some(Jump::Direct));
+        // a comment at the end of the line is not part of the value, as ssh reads it
+        assert_eq!(
+            of("rebond.exemple.fr # prod, test"),
+            one(None, "rebond.exemple.fr", None)
+        );
+        assert_eq!(of("none\t# direct"), Some(Jump::Direct));
         assert_eq!(of("a.exemple.fr,b.exemple.fr"), Some(Jump::Many));
         // neither read nor safe: said, never dropped
         for bad in [
