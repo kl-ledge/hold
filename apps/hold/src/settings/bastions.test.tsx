@@ -420,13 +420,36 @@ test("a connection or a bastion a program reaches says which; a line that does n
   expect(await typed("alice@bastion.exemple.fr")).toContain("Un nom de ~/.ssh/config marche aussi.");
 });
 
-test("no « Passer par » for SMB, FTP nor S3", async () => {
+test("no « Passer par » for SMB nor FTP", async () => {
   await shown();
   expect(field()).toBeTruthy();
-  for (const name of ["nas", "ftp", "photos"]) {
+  for (const name of ["nas", "ftp"]) {
     await click(screen.getByText(name));
     expect(screen.getByRole("textbox", { name: "Nom" })).toHaveProperty("value", name);
     expect(screen.queryByRole("button", { name: /^Passer par/ })).toBeNull();
+  }
+});
+
+test("S3: the bastion chosen is sent, no word of the terminal, and the secret key stays kept", async () => {
+  const before = forms.c6!;
+  forms.c6 = { ...before, access: "keys", accessKeyId: "EXEMPLE", keeps: { secretKey: true, password: false, passphrase: false } };
+  try {
+    await shown();
+    await click(screen.getByText("photos"));
+    const kept = () => [
+      screen.getByLabelText<HTMLInputElement>("Clé secrète").placeholder,
+      screen.getByRole("checkbox", { name: /Retenir la clé secrète/ }).getAttribute("aria-checked"),
+    ];
+    const dots = kept();
+    expect(dots).toEqual(["••••••••••", "true"]);
+    await click(field());
+    await click(entries()[1]!);
+    expect(hint()!.textContent).toBe("Hold ouvre d’abord le bastion, puis le serveur à travers lui.");
+    expect(kept()).toEqual(dots);
+    await click(button("Appliquer"));
+    expect(last("connectionApply")![2]).toMatchObject({ kind: "s3", bastion: "b1", remember: true });
+  } finally {
+    forms.c6 = before;
   }
 });
 

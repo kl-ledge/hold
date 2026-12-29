@@ -9,7 +9,8 @@ export const NO_BASTION = "Aucun bastion";
 const GONE = "Bastion introuvable";
 /** Under « Passer par » (mockup `bastions`). */
 const VIA_NONE = "Pour un serveur qui ne se joint pas directement.";
-const VIA_BASTION = "Hold ouvre d’abord le bastion, puis le serveur à travers lui. Le terminal (Ctrl Alt T) aussi.";
+const VIA_BASTION = "Hold ouvre d’abord le bastion, puis le serveur à travers lui.";
+const VIA_TERMINAL = " Le terminal (Ctrl Alt T) aussi.";
 /** How long after the last change of the address the way is asked again, in milliseconds. */
 export const ROUTE_WAIT = 300;
 
@@ -39,7 +40,7 @@ export interface Route {
 }
 
 /**
- * The way an SFTP connection's form goes: asked as the form opens, then 300 ms after its address or its bastion changed.
+ * The way a connection's form goes: asked as the form opens, then 300 ms after its address or its bastion changed.
  * An answer for an older form is ignored.
  * @param form - The form as sent; `null` while there is none, or for another kind.
  * @param listed - Its bastion is in the snapshot's list: asked again when that changes.
@@ -83,14 +84,15 @@ export function useRoute(form: Record<string, unknown> | null, listed: boolean):
 }
 
 /**
- * « Passer par » (mockup `bastions`): the bastion an SFTP connection goes through, its menu and the sentence under it.
+ * « Passer par » (mockup `bastions`): the bastion a connection goes through, its menu and the sentence under it.
  * ↑ ↓ move, Entrée or a click picks, Échap closes the menu alone.
- * @param props - `value`, the bastion chosen (`null` for none); `route`, the way as Rust says it; `bastions`; `locked`;
+ * @param props - `value`, the bastion chosen (`null` for none); `terminal`, Ctrl Alt T goes there too (SFTP); `route`, the way as Rust says it; `bastions`; `locked`;
  * `onPick`; `onAdd` and `onManage`, the menu's last two entries.
  * @returns The line of the form.
  */
 export function ViaField({
   value,
+  terminal,
   route,
   bastions,
   locked,
@@ -99,6 +101,7 @@ export function ViaField({
   onManage,
 }: {
   value: string | null;
+  terminal: boolean;
   route: Route | null;
   bastions: readonly BastionView[];
   locked: boolean;
@@ -132,7 +135,7 @@ export function ViaField({
   const refusal = route && route.bastion === value ? route.view.line : null;
   const sentence =
     value !== null ? (
-      chosen && VIA_BASTION
+      chosen && VIA_BASTION + (terminal ? VIA_TERMINAL : "")
     ) : route && jump !== null ? (
       <>
         Votre fichier ~/.ssh/config fait déjà passer « {route.host} » par <Mono>{jump}</Mono> (ProxyJump). Hold fait pareil, sans rien régler ici.

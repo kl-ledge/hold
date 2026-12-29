@@ -27,7 +27,7 @@ use hold_core::remote::{Components, Dates, Health, Refusal, RemoteKind};
 use hold_engine::remote::{Access, Conditions, PutWhen, RemoteError, RemoteSource, Session};
 
 pub use serve::serve;
-use wire::{Body, CHUNK, VERSION, WINDOW};
+use wire::{Body, CHUNK, VERSION, WINDOW, WireHop};
 
 /// The program of S3, beside hold.exe.
 pub const S3_PROGRAM: &str = "hold-s3.exe";
@@ -147,13 +147,11 @@ impl RemoteSource for Companion {
         access: &Access<'_>,
         on_step: &mut dyn FnMut(&str),
     ) -> Result<Arc<dyn Session>, Refusal> {
-        // (its program is not told of a bastion: it would connect directly)
-        access.without_hop()?;
         let Access {
             connection,
             secret,
             trust,
-            ..
+            hop,
         } = *access;
         let link = self.link()?;
         let mut call = link
@@ -162,6 +160,7 @@ impl RemoteSource for Companion {
                 connection_id: connection.id.to_string(),
                 secret: secret.cloned(),
                 trust: trust.map(str::to_string),
+                hop: hop.as_ref().map(|hop| Box::new(WireHop::of(hop))),
             })
             .ok_or(Refusal::ComponentSilent)?;
         // (the program gives up within CONNECT_SECONDS itself: past that, it is not answering)
