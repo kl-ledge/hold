@@ -123,7 +123,7 @@ impl Address {
 }
 
 /// `host[:port]`, an IPv6 host in brackets.
-fn split_port(place: &str) -> Result<(&str, Option<u16>), AddressError> {
+pub(super) fn split_port(place: &str) -> Result<(&str, Option<u16>), AddressError> {
     let (host, port) = if let Some(inner) = place.strip_prefix('[') {
         let (host, after) = inner.split_once(']').ok_or(AddressError::NoHost)?;
         match after {

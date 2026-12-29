@@ -23,6 +23,26 @@ pub enum SftpAuth {
     Password,
 }
 
+impl SftpAuth {
+    /// The one `settings.json` writes as `text`; [`Self::Agent`], the default, for any other.
+    pub(super) fn from_written(text: &str) -> Self {
+        match text {
+            "key" => Self::Key,
+            "password" => Self::Password,
+            _ => Self::Agent,
+        }
+    }
+
+    /// As `settings.json` writes it.
+    pub(super) fn written(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Key => "key",
+            Self::Password => "password",
+        }
+    }
+}
+
 /// FTP's encryption.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FtpTls {
@@ -209,6 +229,9 @@ pub struct Connection {
     pub remember: bool,
     /// The fields of its kind.
     pub settings: ConnectionSettings,
+    /// The bastion it goes through, as written (`b1`), whatever its kind (only SFTP uses it
+    /// yet). Kept even when it names no bastion or does not read: never taken for none.
+    pub bastion: Option<String>,
     /// The SHA-256 fingerprint of a TLS certificate trusted by the person (`trustedCert`, not
     /// a secret; choice 7). Written by PR 10 and 12.
     pub trusted_cert: Option<String>,
@@ -229,6 +252,7 @@ impl Connection {
             start: String::new(),
             remember: true,
             settings: ConnectionSettings::new(kind),
+            bastion: None,
             trusted_cert: None,
             probed: None,
             extra: Map::new(),
@@ -331,11 +355,13 @@ impl Connection {
     }
 
     /// Whether `other` changes what its session uses (kind, host, port, user, sign-in, key,
-    /// account, bucket, region…): then a session already open keeps the old settings until
-    /// it is disconnected (spec, « Changements non appliqués, sessions ouvertes »). The name,
-    /// the group and the start folder do not.
+    /// account, bucket, region, bastion…): then a session already open keeps the old settings
+    /// until it is disconnected (spec, « Changements non appliqués, sessions ouvertes »). The
+    /// name, the group and the start folder do not.
     pub fn session_differs(&self, other: &Connection) -> bool {
-        self.settings != other.settings || self.trusted_cert != other.trusted_cert
+        self.settings != other.settings
+            || self.bastion != other.bastion
+            || self.trusted_cert != other.trusted_cert
     }
 
     /// Reads a connection written in `settings.json`; `None` when it is not one this Hold can
@@ -371,11 +397,7 @@ impl Connection {
                 host: text("host"),
                 port: port(22),
                 user: text("user"),
-                auth: match text("auth").as_str() {
-                    "key" => SftpAuth::Key,
-                    "password" => SftpAuth::Password,
-                    _ => SftpAuth::Agent,
-                },
+                auth: SftpAuth::from_written(&text("auth")),
                 key: text("key"),
             },
             RemoteKind::Ftp => {
@@ -426,6 +448,10 @@ impl Connection {
             start: text("start"),
             remember: flag("remember", true),
             settings,
+            bastion: o
+                .get("bastion")
+                .filter(|b| !b.is_null())
+                .map(|b| b.as_str().map_or_else(|| b.to_string(), String::from)),
             trusted_cert: Some(text("trustedCert")).filter(|t| !t.is_empty()),
             probed: o.get("probed").filter(|p| !p.is_null()).cloned(),
             extra,
@@ -470,12 +496,7 @@ impl Connection {
                 put("host", host.clone().into());
                 put("port", (*port).into());
                 put("user", user.clone().into());
-                let auth = match auth {
-                    SftpAuth::Agent => "agent",
-                    SftpAuth::Key => "key",
-                    SftpAuth::Password => "password",
-                };
-                put("auth", auth.into());
+                put("auth", auth.written().into());
                 put("key", key.clone().into());
             }
             ConnectionSettings::Ftp {
@@ -534,6 +555,9 @@ impl Connection {
             put("group", group.clone().into());
         }
         put("remember", self.remember.into());
+        if let Some(bastion) = &self.bastion {
+            put("bastion", bastion.clone().into());
+        }
         if let Some(cert) = &self.trusted_cert {
             put("trustedCert", cert.clone().into());
         }
@@ -599,6 +623,7 @@ const KNOWN: &[&str] = &[
     "group",
     "start",
     "remember",
+    "bastion",
     "trustedCert",
     "probed",
     "share",

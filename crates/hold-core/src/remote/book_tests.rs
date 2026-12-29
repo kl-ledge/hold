@@ -645,3 +645,33 @@ fn an_unwritten_ftp_port_follows_the_encryption_after_saving() {
     *tls = FtpTls::Implicit;
     assert_eq!(tls.port(*port), 21);
 }
+
+#[test]
+fn a_connection_keeps_its_bastion() {
+    for kind in RemoteKind::ALL {
+        for written in ["b1", "zz9"] {
+            let value = json!({"id": "c1", "name": "x", "kind": kind, "bastion": written});
+            let c = Connection::read(&value).unwrap();
+            assert_eq!(c.bastion.as_deref(), Some(written), "{kind:?}");
+            assert!(c.extra.is_empty());
+            assert_eq!(c.write()["bastion"], json!(written));
+        }
+        let c = Connection::new(ConnectionId::Saved(1), "x", kind);
+        assert_eq!(c.bastion, None);
+        assert!(c.write().get("bastion").is_none(), "{kind:?}");
+    }
+    // unreadable by hand: never taken for « none »
+    let read = |v: Value| Connection::read(&json!({"id": "c1", "kind": "sftp", "bastion": v}));
+    assert_eq!(read(json!(3)).unwrap().bastion.as_deref(), Some("3"));
+    assert_eq!(read(Value::Null).unwrap().bastion, None);
+
+    let mut book = Book::default();
+    let mut draft = sftp("a", "h", "u");
+    draft.bastion = Some("b1".into());
+    let id = book.create(draft.clone()).unwrap();
+    let copy = book.duplicate(id).unwrap();
+    assert_eq!(book.find(copy).unwrap().bastion.as_deref(), Some("b1"));
+    // another bastion is another way to the server: an open session keeps the old one
+    draft.bastion = None;
+    assert!(book.apply(id, draft).unwrap());
+}

@@ -1511,6 +1511,13 @@ impl Core {
             touched.push("connections");
             self.book = crate::remote::Book::read(&read);
         }
+        if changed!(bastions) || changed!(next_bastion_id) {
+            touched.push("bastions");
+            self.bastions = crate::remote::Bastions::read(&read);
+        }
+        if changed!(bastions_folded) {
+            self.bastions_folded = read.bastions_folded;
+        }
         if changed!(advanced_names) {
             touched.push("searchHistory");
             self.advanced_names = read.advanced_names.clone();

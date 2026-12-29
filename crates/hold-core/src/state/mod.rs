@@ -888,6 +888,10 @@ pub struct Core {
     pub(crate) favorites: serde_json::Value,
     /// The saved remote connections (`connections`, sources distantes).
     pub(crate) book: crate::remote::Book,
+    /// The saved bastions (`bastions`).
+    pub(crate) bastions: crate::remote::Bastions,
+    /// The section « Bastions » of Paramètres is folded (`bastionsFolded`).
+    pub(crate) bastions_folded: bool,
     /// The operations, their queue, the copies window, the questions, undo and redo.
     pub(crate) ops: ops::Ops,
     /// The archives' passwords asked for.
@@ -1012,6 +1016,8 @@ impl Core {
             palette_recent: palette::read_recent(&settings.palette_recent),
             favorites: settings.favorites.clone(),
             book: crate::remote::Book::read(&settings),
+            bastions: crate::remote::Bastions::read(&settings),
+            bastions_folded: settings.bastions_folded,
             ops: ops::Ops::default(),
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
@@ -1167,9 +1173,11 @@ impl Core {
                 ..self.compare_kept
             },
             prefs: self.prefs.clone(),
+            bastions_folded: self.bastions_folded,
             ..Settings::default()
         };
         self.book.write(&mut settings);
+        self.bastions.write(&mut settings);
         settings
     }
 

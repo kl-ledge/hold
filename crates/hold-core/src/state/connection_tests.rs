@@ -408,6 +408,31 @@ fn the_file_changed_outside_gives_its_connections() {
 }
 
 #[test]
+fn the_bastions_are_read_kept_and_read_again_from_the_file() {
+    let one = |name: &str| json!([{ "id": "b1", "name": name, "host": "bastion.exemple.fr" }]);
+    let (mut core, _) = core_with(Settings {
+        bastions: one("Bastion prod"),
+        next_bastion_id: json!(4),
+        bastions_folded: true,
+        ..Settings::default()
+    });
+    let before = core.settings();
+    assert_eq!(before.bastions[0]["name"], "Bastion prod");
+    assert_eq!(before.next_bastion_id, json!(4));
+    assert!(before.bastions_folded);
+    // edited by hand
+    let read = Settings {
+        bastions: one("Bastion dev"),
+        bastions_folded: false,
+        ..before.clone()
+    };
+    core.reload_settings(Some(before), read, Vec::new());
+    let after = core.settings();
+    assert_eq!(after.bastions[0]["name"], "Bastion dev");
+    assert!(!after.bastions_folded);
+}
+
+#[test]
 fn the_delete_question_asks_the_store_without_removing_a_secret_of_another_server() {
     let (mut core, store) = core_with(Settings::default());
     let (id, _) = core

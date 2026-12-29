@@ -23,19 +23,21 @@ impl ConnectionId {
             ("t", rest) => (Self::Typed, rest),
             _ => return None,
         };
-        if digits.is_empty()
-            || digits.starts_with('0')
-            || !digits.bytes().all(|b| b.is_ascii_digit())
-        {
-            return None;
-        }
-        digits.parse().ok().map(make)
+        number(digits).map(make)
     }
 
     /// Whether it is saved in `settings.json`.
     pub fn is_saved(self) -> bool {
         matches!(self, Self::Saved(_))
     }
+}
+
+/// The number of an identifier, from its digits: from 1, without a leading zero.
+pub(super) fn number(digits: &str) -> Option<u32> {
+    if digits.is_empty() || digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 impl fmt::Display for ConnectionId {

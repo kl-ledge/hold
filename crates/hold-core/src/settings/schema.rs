@@ -230,6 +230,17 @@ pub struct Settings {
     /// The number of the next connection's identifier (`c<n>`), so that none is reused.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub next_connection_id: serde_json::Value,
+    /// The saved bastions (spec `2026-12-29-hold-bastions-design.md`): a list without any
+    /// secret, kept as written; `remote::Bastions::read` takes what it can use. `null`
+    /// (absent) until one is saved.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub bastions: serde_json::Value,
+    /// The number of the next bastion's identifier (`b<n>`), so that none is reused.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub next_bastion_id: serde_json::Value,
+    /// The section « Bastions » of Paramètres › Connexions is folded. Not a boolean: it is not.
+    #[serde(deserialize_with = "or_default")]
+    pub bastions_folded: bool,
     /// The settings lot 6 adds, at the top level of the file: theme, accent, startup,
     /// display, panes, command line.
     #[serde(flatten)]
@@ -316,6 +327,9 @@ impl Default for Settings {
             connections: serde_json::Value::Null,
             connection_groups: serde_json::Value::Null,
             next_connection_id: serde_json::Value::Null,
+            bastions: serde_json::Value::Null,
+            next_bastion_id: serde_json::Value::Null,
+            bastions_folded: false,
             prefs: super::prefs::Prefs::default(),
         }
     }
