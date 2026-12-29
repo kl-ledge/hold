@@ -20,6 +20,18 @@ export const cleanPath = (typed: string): string | null =>
     .filter(Boolean)
     .join("/") || null;
 
+/**
+ * A path in the spelling of the folders known, whatever its case, as Rust keeps it: `travail/Neuf` is `Travail/Neuf`.
+ * @param path - A clean path.
+ * @param folders - Rust's folders: every parent is in the list.
+ * @returns Each of its parents, and itself, spelled as known; an unknown name as typed.
+ */
+export const spelledPath = (path: string, folders: readonly string[]): string =>
+  path.split("/").reduce((kept, name) => {
+    const wanted = kept ? `${kept}/${name}` : name;
+    return folders.find((f) => f.toLowerCase() === wanted.toLowerCase()) ?? wanted;
+  }, "");
+
 /** Whether `path` is `folder` or inside it. */
 export const isWithin = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}/`);
 

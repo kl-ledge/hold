@@ -14,7 +14,7 @@ export interface ComboOption {
  * close it without picking.
  * @param props - `label`, its name; `text`, what it shows; `options`; `selected`, the value active as the list opens and
  * as the text changes (`null`: none, Entrée keeps the text); `placeholder`; `disabled`; `refused`; `clearLabel`, the
- * cross's name; `note`, under the options; `onText`, what is typed; `onPick`; `onClear`, the cross is there with it;
+ * cross's name; `note`, under the options; `describedBy`, the id of the hint or refusal under the field; `onText`, what is typed; `onPick`; `onClear`, the cross is there with it;
  * `onLeave`, the keyboard left the field.
  * @returns The field and its list.
  */
@@ -28,6 +28,7 @@ export function Combo({
   refused,
   clearLabel,
   note,
+  describedBy,
   onText,
   onPick,
   onClear,
@@ -42,6 +43,7 @@ export function Combo({
   refused?: boolean;
   clearLabel?: string;
   note?: string;
+  describedBy?: string;
   onText: (text: string) => void;
   onPick: (value: string) => void;
   onClear?: () => void;
@@ -119,6 +121,7 @@ export function Combo({
         aria-activedescendant={shown && active >= 0 ? `${id}${active}` : undefined}
         aria-autocomplete="list"
         aria-invalid={refused || undefined}
+        aria-describedby={describedBy}
         autoComplete="off"
         spellCheck={false}
         data-wrong={refused || undefined}

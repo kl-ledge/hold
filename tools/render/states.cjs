@@ -2217,7 +2217,7 @@ const bastionScenes = () => {
     // (the drives' window asks for a new connection, `go`, over the test's question)
     "quitter-question": {
       act: {
-        steps: [c1, [".hold-conn-title", "srv-interne 2"], ...testing.slice(1)],
+        steps: [c1, ['.hold-conn-page [aria-label="Nom"]', "srv-interne 2"], ...testing.slice(1)],
         connections: asked(hostNew),
         go: { seq: 1, to: { kind: "new" } },
       },

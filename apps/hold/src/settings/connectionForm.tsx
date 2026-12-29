@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { intents } from "../lib/ipc";
 import type { FormField } from "../lib/snapshot";
-import { cleanPath, shownPath } from "../lib/folders";
+import { cleanPath, shownPath, spelledPath } from "../lib/folders";
 import { Combo } from "./combo";
 import { Check, Segmented, Select, type Choice } from "./controls";
 import { FormCard, FormRow, HostKeyRow, isHostKey, KEPT_DOTS, Mono, SignInRows } from "./formParts";
@@ -46,8 +46,8 @@ const FTP_CLEAR_WARNING = "Sans chiffrement, le mot de passe et les fichiers pas
 const FOLDER_HINT = "Un dossier qui n’existe pas est créé. « / » fait un sous-dossier : Travail/Documents/Production.";
 
 /**
- * « Dossier »: free text, the known folders suggested as « Travail / Prod ». The draft holds the path as it is sent; the
- * field keeps what is typed until it is left.
+ * « Dossier »: free text, the known folders suggested as « Travail / Prod ». The draft holds the path as it is sent, a
+ * known folder in its own spelling; the field keeps what is typed until it is left.
  * @param props - `value`, the draft's folder; `saved`, the connection's as saved; `folders`, Rust's paths; `locked`;
  * `refusal`, Rust's under `group`; `onSet`.
  * @returns The line of the form.
@@ -68,16 +68,22 @@ function FolderRow({
   onSet: (group: string | null) => void;
 }) {
   const [typed, setTyped] = useState<string | null>(null);
+  const hintId = useId();
+  /** The folder a text stands for. */
+  const pathOf = (text: string) => {
+    const path = cleanPath(text);
+    return path === null ? null : spelledPath(path, folders);
+  };
   // (the draft moved since: what was typed is no longer its folder)
-  const live = typed !== null && cleanPath(typed) === value ? typed : null;
+  const live = typed !== null && pathOf(typed) === value ? typed : null;
   const query = live === null ? null : cleanPath(live);
   // every folder while nothing is typed, or the text is the saved folder's; else those it is part of
-  const all = query === null || query === saved;
+  const all = query === null || value === saved;
   const options = folders
     .filter((path) => all || path.toLowerCase().includes(query.toLowerCase()))
     .map((path) => ({ value: path, text: shownPath(path) }));
   return (
-    <FormRow label="Dossier" hint={refusal ?? FOLDER_HINT} refused={Boolean(refusal)}>
+    <FormRow label="Dossier" hint={refusal ?? FOLDER_HINT} hintId={hintId} refused={Boolean(refusal)}>
       <Combo
         label="Dossier"
         text={live ?? shownPath(value ?? "")}
@@ -85,9 +91,10 @@ function FolderRow({
         selected={value}
         disabled={locked}
         refused={Boolean(refusal)}
+        describedBy={hintId}
         onText={(text) => {
           setTyped(text);
-          const next = cleanPath(text);
+          const next = pathOf(text);
           if (next !== value) onSet(next);
         }}
         onPick={(path) => {

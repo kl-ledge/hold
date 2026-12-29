@@ -1850,3 +1850,29 @@ test("Rust's refusal under `group` shows under « Dossier »", async () => {
   await applied();
   expect(folderField().closest(".hold-conn-cell")!.querySelector("[data-refused]")!.textContent).toBe("Nom de dossier refusé.");
 });
+
+test("a folder typed in another case is the folder itself: no change, and its spelling is what is sent", async () => {
+  await shown({ view: { ...connections, groups: NESTED } });
+  await open("photos (nas)");
+  typeFolder("perso");
+  expect(folderField().value).toBe("perso");
+  expect(screen.getByRole("button", { name: "Appliquer" })).toHaveProperty("disabled", true);
+  fireEvent.blur(folderField());
+  expect(folderField().value).toBe("Perso");
+  typeFolder("travail / PROD");
+  expect((await applied()).group).toBe("Travail/Prod");
+  // an unknown child takes its parent's spelling
+  typeFolder("travail/Neuf");
+  expect((await applied()).group).toBe("Travail/Neuf");
+});
+
+test("« Dossier » is described by the hint under it, then by Rust's refusal", async () => {
+  await shown();
+  await open("photos (nas)");
+  const described = () => document.getElementById(folderField().getAttribute("aria-describedby") ?? "")?.textContent;
+  expect(described()).toBe("Un dossier qui n’existe pas est créé. « / » fait un sous-dossier : Travail/Documents/Production.");
+  typeFolder("Ailleurs");
+  answer.next = { id: null, line: null, refusals: [{ field: "group", text: "Nom de dossier refusé." }], gone: false } as unknown as FormAnswer;
+  await applied();
+  expect(described()).toBe("Nom de dossier refusé.");
+});
