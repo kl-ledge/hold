@@ -363,9 +363,11 @@ fn a_file_that_says_nothing_of_itself_is_not_opened() {
 fn threads_that_do_not_end_are_not_piled_up() {
     let r = rig();
     let mut agent = r.agent();
-    for _ in 0..8 {
+    for stuck in 1..=8 {
         let id = slow(&mut agent).id;
         let about = About::Compare;
+        // (stopped sooner, it would end before it reads the disk)
+        until("the disk", || r.fake.gate.waiting() == stuck);
         agent.ask(Request::StopLookup { id, about });
     }
     let said = agent.refused(compare(r"D:\lent", r"D:\x", 0));

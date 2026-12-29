@@ -9,7 +9,7 @@
 ## Global Constraints
 
 - Code et descriptions en anglais, messages de Hold en français, aucun vrai nom ; commits sans portée.
-- `PROTOCOL` = 3. `wait_s` 30, 60 au plus ; 2 recherches en cours ; 5 minutes sans suivi ; 8 finies gardées ; 10 000 différences gardées ; 200 par réponse ; 50 groupes, 200 au plus ; 20 copies nommées.
+- `PROTOCOL` = 4. `wait_s` 30, 60 au plus ; 2 recherches en cours ; 5 minutes sans suivi ; 8 finies gardées ; 10 000 différences gardées ; 200 par réponse ; 50 groupes, 200 au plus ; 20 copies nommées.
 - Chaque tâche : `cargo test` et `cargo clippy --all-targets -- -D warnings` de `hold-core`, `hold-engine`, `hold-mcp`. À la fin : `tools/check-msvc.sh`.
 
 ## Review Focus

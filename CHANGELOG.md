@@ -4,19 +4,44 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
-A bastion or an SFTP server that `ssh` reaches through a company's proxy opens in Hold too.
+Agents compare folders and find duplicates.
 
-Tried: the tests on Linux; on a real Windows PC, a small program using Hold's SSH code signed in to a real bastion through `connect.exe` and an HTTP proxy. Not tried by hand in Hold's window.
+Tried: the tests on Linux and on Windows, some of them on a real disk. Not tried with a real agent, on a real WSL folder, nor with OneDrive.
+
+### Features
+
+- agents: `compare_folders` compares two folders, by size and date, or by contents if asked; `find_duplicates` finds the files with the same content and the room to gain, and removes nothing. Both go on in Hold when they last longer than a call. An agent already open must be started again after the update
+
+### Fixes
+
+- comparing folders (Maj F2) tells `a` from `A` in WSL: a file missing on one side could pass for its twin. « Par contenu » reads `a.txt.` itself, and no longer `a.txt` in its place
+
+### Known limits
+
+- agents: the symbolic links of WSL may not be known as links when two folders are compared
+
+## 0.13.0 - 2026-12-29
+
+A bastion or an SFTP server that `ssh` reaches through a company's proxy opens in Hold too, and agents can rename many entries at once and see what takes room in a folder.
+
+Tried: the tests on Linux and on Windows in CI, and the release workflow's smoke test; on a real Windows PC, a small program using Hold's SSH code signed in to a real bastion through `connect.exe` and an HTTP proxy; on GitHub's machines, Hold closed and opened again some 4,900 times without staying behind. Not tried by hand in Hold's window: neither a `ProxyCommand`, nor the two new tools with a real agent, nor the new icons on an installed Hold.
 
 ### Features
 
 - the `ProxyCommand` of `~/.ssh/config` is followed, for a bastion and for an SFTP server; it was ignored, and the host reached directly. Hold starts the program written there, as `ssh` does, and the form names it. Give the host by its name in that file, not by its address
-- agents have four more tools. `rename_many` renames many items of a folder in one operation, by pairs or by Ctrl M's rule; `folder_sizes` says what takes room; `compare_folders` compares two folders, by their contents if asked; `find_duplicates` finds the files with the same content. The last two go on in Hold when they last longer than a call. An agent already open must be started again after the update
-- comparing folders (Maj F2) tells `a` from `A` in WSL: a file missing on one side could pass for its twin
+- agents: `rename_many` renames entries of one folder in one operation, with one undo; if one name is refused or taken, nothing is renamed. `folder_sizes` gives what a folder takes and its biggest entries
+- `hold-mcp.exe` and `hold-s3.exe` have an icon and a name of their own in Explorer and the Task Manager
+
+### Fixes
+
+- Hold could, rarely, stay running without its window after it was closed, and then not open again, without a word: it now ends at once
+- Ctrl M: a name that does not change no longer blocks the others. In WSL, `a` can no longer become `A` when `A` is there, and names that differ only by case are renamed in a safe order
 
 ### Known limits
 
 - a `ProxyCommand` that needs a shell (a pipe, a redirection, a `.bat` file) is refused; the host was tried directly before
+- an agent's session started before the update must be started again: `hold-mcp.exe` and `hold.exe` have to be of the same version
+- `folder_sizes` gives the first level only when the disk stops answering, and does not say so
 
 ## 0.12.1 - 2026-12-29
 

@@ -16,7 +16,7 @@ use crate::sort::SortSpec;
 use crate::state::AgentOpState;
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// The longest frame, in bytes: one JSON line, its `\n` included.
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;

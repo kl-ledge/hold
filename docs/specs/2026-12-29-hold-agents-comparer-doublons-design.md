@@ -42,4 +42,4 @@ Deux outils de plus, `compare_folders` et `find_duplicates`, sur les moteurs de 
 
 - Un fichier en ligne seulement n'est jamais téléchargé : il est compté à part, et dit.
 - Refusés : un fichier, une archive, un serveur (SFTP, FTP, S3), la racine d'une distribution WSL.
-- `PROTOCOL` reste à 3 : cette version n'est pas encore publiée.
+- `PROTOCOL` passe de 3 à 4 : la version 3 est publiée avec la 0.13.0.
