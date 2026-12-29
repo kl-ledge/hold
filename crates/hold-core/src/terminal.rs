@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use crate::command::escaped_quotes;
 use crate::messages::Alert;
 use crate::remote::Hop;
-use crate::remote::connection::SftpAuth;
 use crate::settings::{Shell, Terminal, TerminalHost};
 
 /// What this PC has, found by `hold-win` (Windows Terminal and PowerShell 7 on the `PATH` or
@@ -200,11 +199,6 @@ pub struct Ssh {
     pub bastion: Option<Hop>,
 }
 
-/// The key `ssh` is told to sign in to `hop` with; `None` when it takes none from Hold.
-fn hop_key(hop: &Hop) -> Option<&str> {
-    (hop.auth == SftpAuth::Key && !hop.key.is_empty()).then_some(hop.key.as_str())
-}
-
 /// `hop` if [`ssh_command`] can give `ssh` its key. `ssh` looks for the file of `-i` under the
 /// name as written, then expands `%` and `${…}` in it, so no escaping gives such a file back;
 /// a quote, a control character or a last `\` would leave the quotes the path goes between.
@@ -218,7 +212,7 @@ pub fn writable(hop: Hop) -> Result<Hop, Alert> {
             || key.contains("${")
             || key.ends_with('\\')
     };
-    match hop_key(&hop) {
+    match hop.own_key() {
         Some(key) if unreadable(key) => Err(crate::messages::terminal_bastion_key(&hop.name)),
         _ => Ok(hop),
     }
@@ -226,9 +220,9 @@ pub fn writable(hop: Hop) -> Result<Hop, Alert> {
 
 /// `ssh`'s options to go through `hop`. `-J` takes no key: with one, a `ProxyCommand`, in one
 /// argument, where `ssh` reads `%` ([`writable`] refuses it in the key; a host or a user has
-/// none).
+/// none). A port of 22 is written in neither: `~/.ssh/config` may give another to its host.
 fn through(hop: &Hop) -> [String; 2] {
-    let Some(key) = hop_key(hop) else {
+    let Some(key) = hop.own_key() else {
         let jump = crate::remote::bastion::address(&hop.user, &hop.host, hop.port);
         return ["-J".into(), jump];
     };
@@ -236,9 +230,13 @@ fn through(hop: &Hop) -> [String; 2] {
         true => String::new(),
         false => format!(" -l {}", hop.user),
     };
+    let port = match hop.port {
+        22 => String::new(),
+        port => format!(" -p {port}"),
+    };
     let command = format!(
-        "ProxyCommand=ssh.exe -i \"{}\"{user} -p {} -W [%h]:%p -- {}",
-        key, hop.port, hop.host,
+        "ProxyCommand=ssh.exe -i \"{key}\"{user}{port} -W [%h]:%p -- {}",
+        hop.host,
     );
     ["-o".into(), command]
 }
@@ -317,6 +315,7 @@ fn wt_escaped(arg: &OsString) -> OsString {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remote::connection::SftpAuth;
 
     /// The review of PR 3, point 5: the folder WSL opens in is escaped too.
     #[test]
@@ -479,7 +478,7 @@ mod tests {
             ),
             [
                 "-o",
-                r#"ProxyCommand=ssh.exe -i "C:\Users\moi\.ssh\id bastion" -l alice -p 22 -W [%h]:%p -- bastion.exemple.fr"#
+                r#"ProxyCommand=ssh.exe -i "C:\Users\moi\.ssh\id bastion" -l alice -W [%h]:%p -- bastion.exemple.fr"#
             ]
         );
         // `~` stays, no user: no `-l`; a `$` without `{` is itself
@@ -487,7 +486,31 @@ mod tests {
             through(TerminalHost::Console, keyed("", "~/.ssh/id_$bastion")),
             [
                 "-o",
-                r#"ProxyCommand=ssh.exe -i "~/.ssh/id_$bastion" -p 22 -W [%h]:%p -- bastion.exemple.fr"#
+                r#"ProxyCommand=ssh.exe -i "~/.ssh/id_$bastion" -W [%h]:%p -- bastion.exemple.fr"#
+            ]
+        );
+    }
+
+    /// `-p` would win over the `Port` that `~/.ssh/config` gives a bastion saved by its alias:
+    /// 22 is not written, as with `-J`.
+    #[test]
+    fn a_bastion_s_port_is_told_only_when_it_is_not_22() {
+        let keyed = |user, host, port| {
+            let hop = hop(user, host, port, SftpAuth::Key, "~/.ssh/id_bastion");
+            through(TerminalHost::Console, hop)
+        };
+        assert_eq!(
+            keyed("", "rebond", 22),
+            [
+                "-o",
+                r#"ProxyCommand=ssh.exe -i "~/.ssh/id_bastion" -W [%h]:%p -- rebond"#
+            ]
+        );
+        assert_eq!(
+            keyed("alice", "2001:db8::1", 2222),
+            [
+                "-o",
+                r#"ProxyCommand=ssh.exe -i "~/.ssh/id_bastion" -l alice -p 2222 -W [%h]:%p -- 2001:db8::1"#
             ]
         );
     }
@@ -507,7 +530,7 @@ mod tests {
             through(TerminalHost::Wt, keyed),
             [
                 "-o",
-                r#"ProxyCommand=ssh.exe -i \"C:\a\;b\id bastion\" -l alice -p 22 -W [%h]:%p -- bastion.exemple.fr"#
+                r#"ProxyCommand=ssh.exe -i \"C:\a\;b\id bastion\" -l alice -W [%h]:%p -- bastion.exemple.fr"#
             ]
         );
     }

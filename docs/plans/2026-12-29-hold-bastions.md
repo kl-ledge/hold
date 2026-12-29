@@ -248,7 +248,7 @@ pub struct HopJob { pub hop: Hop, pub secret: Option<Secret>, pub trust: Option<
 
 - [ ] **Step 1 : tests qui échouent**, à côté de ceux de `ssh_command` :
   - Agent ou mot de passe : `-J alice@bastion.exemple.fr`, avec `:2222` si le port n'est pas 22, `alice@[2001:db8::1]:2222` en IPv6.
-  - Clé : `-o`, `ProxyCommand=ssh.exe -i "C:\Users\moi\.ssh\id bastion" -l alice -p 22 -W [%h]:%p -- bastion.exemple.fr`, en un seul argument ; un `%` du chemin est doublé.
+  - Clé : `-o`, `ProxyCommand=ssh.exe -i "C:\Users\moi\.ssh\id bastion" -l alice -W [%h]:%p -- bastion.exemple.fr`, en un seul argument, avec `-p 2222` après l'utilisateur si le port n'est pas 22 ; un `%` du chemin est doublé.
   - `Wt` : chaque `;` est écrit `\;`, y compris dans la clé. Sans bastion, la commande est identique à aujourd'hui.
   - Bastion disparu ou `ManyBastions` : aucun terminal, l'alerte de la spec.
 - [ ] **Step 2 :** `cargo test -p hold-core terminal` → échec.
