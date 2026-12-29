@@ -2,7 +2,7 @@
 //! secret, the fields of its kind, its group. Read leniently and written back with what this
 //! Hold does not know (a field of a newer Hold stays, in its place at the end).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{ConnectionId, Hop, RemoteKind};
@@ -13,7 +13,8 @@ use super::{ConnectionId, Hop, RemoteKind};
 pub const SERVER_MAX: usize = 255;
 
 /// How SFTP signs in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SftpAuth {
     /// « Agent SSH », the default.
     Agent,

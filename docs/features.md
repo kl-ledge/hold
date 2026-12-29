@@ -23,7 +23,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Ligne du chemin au-dessus de chaque liste (`D:\Projets\berth\*.*`), avec la navigation, l'espace libre et la vue du volet | TC | 1 | proto |
 | Segments du chemin cliquables dans la ligne du chemin, Ctrl L pour taper un chemin | RF | 1 | proto |
 | Lecteurs dans une fenêtre sous la puce du lecteur, avec leur espace libre (lot 1) ; favoris sous un bouton étoile de la ligne du chemin, en groupes et sous-menus (lot 2) | Hold, TC | 1–2 | écran |
-| Barre latérale, affichée par défaut, à masquer et à régler : favoris, dossiers de Windows, lecteurs, récents, puis connexions avec les sources distantes ([spec](specs/2026-12-25-hold-barre-laterale-design.md)) | Hold | après 7 | proto |
+| Barre latérale, affichée par défaut, à masquer et à régler : favoris, dossiers de Windows, lecteurs, récents, puis connexions avec les sources distantes, dans leurs dossiers imbriqués et repliables ([spec](specs/2026-12-25-hold-barre-laterale-design.md)) | Hold | après 7 | proto |
 | Barre des touches de fonction en bas (F3 à F8, Alt F4) : elle montre les touches en vigueur, seul endroit hors de Paramètres où des touches s'affichent ; elle peut être masquée | TC | 2 | proto |
 | Barre de raccourcis sous la barre de titre, à masquer dans Paramètres : des fonctions de Hold et des programmes, lancés avec le dossier ou les éléments du volet ; les programmes se trouvent aussi dans la palette ([spec](specs/2026-12-28-hold-raccourcis-design.md)) | TC | après 9 | proto |
 | Ligne de commande sous les volets, limitée à leur largeur ; Ctrl / y va, ou les lettres tapées avec le réglage `letters` | TC | 2 | proto |
@@ -56,7 +56,8 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Début, Fin, Page préc., Page suiv. | TC | 1 | proto |
 | Choisir le lecteur d'un volet (Alt F1, Alt F2) : `Alt F1` ouvre la liste des lecteurs pour le volet gauche, `Alt F2` pour le volet droit ; une lettre ou les flèches puis Entrée choisissent, et le lecteur s'ouvre dans ce volet ; avec un seul volet, les deux ouvrent les lecteurs de ce volet | TC | 1 | écran |
 | Partages SMB, buckets S3, SFTP et FTP comme des dossiers, connexions gérées dans Paramètres › Connexions et ouvertes sous la puce du lecteur ([spec](specs/2026-12-23-hold-sources-distantes-design.md)) | RF, TC, Hold | après 7 | écran |
-| Bastions SSH : une liste dans Paramètres › Connexions, le champ « Passer par » d'une connexion SFTP, S3 ou FTP, le proxy du PC pour FTP, `ProxyJump` et `ProxyCommand` de `~/.ssh/config` suivis, et Ctrl Alt T par le même chemin ([spec](specs/2026-12-29-hold-bastions-design.md), [S3 et FTP](specs/2026-12-29-hold-bastions-s3-ftp-design.md), [`ProxyCommand`](specs/2026-12-29-hold-proxycommand-design.md)) | Hold | après 7 | proto |
+| Connexions rangées en dossiers et sous-dossiers (`Travail/Documents/Production`) : liste sur toute la largeur, un bloc par dossier sous son chemin, filtre, une page par connexion ; dossiers créés par « Nouveau dossier » ou par le menu d'un dossier, qui les renomme, les déplace et les supprime ; connexions et dossiers déplacés aussi par glisser-déposer ; champ « Dossier » sur la page ([spec](specs/2026-12-29-hold-reglages-connexions-design.md)) | Hold, TC | après 7 | proto |
+| Bastions SSH : un onglet « Bastions » dans Paramètres › Connexions, le champ « Bastion » d'une connexion SFTP, S3 ou FTP, qui en choisit un ou le crée d'après une adresse, le proxy du PC pour FTP, `ProxyJump` et `ProxyCommand` de `~/.ssh/config` suivis, et Ctrl Alt T par le même chemin ([spec](specs/2026-12-29-hold-bastions-design.md), [S3 et FTP](specs/2026-12-29-hold-bastions-s3-ftp-design.md), [`ProxyCommand`](specs/2026-12-29-hold-proxycommand-design.md), [écran](specs/2026-12-29-hold-reglages-connexions-design.md)) | Hold | après 7 | proto |
 
 ## Sélection
 
@@ -133,7 +134,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Raccourcis clavier : 131 actions en 11 catégories, deux combinaisons chacune, saisie au clic, conflits signalés | Hold, TC | 6 | écran |
 | Schémas Hold (Total Commander), Explorateur ; import et export | Hold | 6 | écran |
 | ~~Import des réglages de Total Commander depuis `wincmd.ini` : raccourcis, favoris et leurs sous-menus, onglets, colonnes, couleurs~~ — retiré le 2026-12-25 à la demande du propriétaire, ne se fera pas | Hold | — | écran |
-| Pages Général, Affichage, Volets et onglets, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse, rangées par familles (Apparence, Fichiers, Réseau, Clavier, Hold) ; page centrée, un bloc par groupe, la commande à droite de son libellé, une liste ou un éditeur sous le sien ([spec](specs/2026-12-29-hold-reglages-connexions-design.md)) | Hold | 6 | écran |
+| Pages Général, Affichage, Volets et onglets, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse, rangées par familles (Apparence, Fichiers, Réseau, Clavier, Hold) dans la colonne, une icône chacune ; page centrée, un bloc par groupe, la commande à droite de son libellé, une liste ou un éditeur sous le sien ([spec](specs/2026-12-29-hold-reglages-connexions-design.md)) | Hold | 6 | écran |
 
 ## Agents
 

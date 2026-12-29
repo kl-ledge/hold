@@ -572,32 +572,30 @@ impl Core {
         self.book.place(id, group, index)
     }
 
-    /// « Nouveau groupe »: right after the group `after` (the one whose menu it is), last when
-    /// `None`; returns its name as kept, numbered « (2) »… when taken.
-    ///
-    /// # Errors
-    ///
-    /// « Indiquez un nom. » for an empty name.
-    pub fn connection_group_add(
-        &mut self,
-        name: &str,
-        after: Option<&str>,
-    ) -> Result<String, String> {
-        self.book.add_group(name, after).map_err(|e| e.text)
+    /// « Nouveau dossier » in `parent` (`None`: the root), numbered when taken; returns its
+    /// path.
+    pub fn connection_folder_create(&mut self, parent: Option<&str>) -> String {
+        self.book.folder_create(parent)
     }
 
-    /// « Renommer » a group.
+    /// « Renommer » the folder `path` to `name`, its name alone; returns its new path.
     ///
     /// # Errors
     ///
     /// The refusal under the field.
-    pub fn connection_group_rename(&mut self, old: &str, new: &str) -> Result<(), String> {
-        self.book.rename_group(old, new).map_err(|e| e.text)
+    pub fn connection_folder_rename(&mut self, path: &str, name: &str) -> Result<String, String> {
+        self.book.folder_rename(path, name).map_err(|e| e.text)
     }
 
-    /// « Supprimer le groupe »: its connections go among those without one.
-    pub fn connection_group_remove(&mut self, name: &str) {
-        self.book.remove_group(name);
+    /// « Déplacer vers… »: the folder `path` into `parent` (`None`: the root); returns its new
+    /// path, `None` when refused.
+    pub fn connection_folder_move(&mut self, path: &str, parent: Option<&str>) -> Option<String> {
+        self.book.folder_move(path, parent)
+    }
+
+    /// « Supprimer le dossier »: what is inside goes up to its parent.
+    pub fn connection_folder_remove(&mut self, path: &str) {
+        self.book.folder_remove(path);
     }
 
     /// Keeps `secret` for connection `id` in the store; Windows' refusal, or that of a connection

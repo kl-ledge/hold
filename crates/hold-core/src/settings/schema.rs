@@ -224,7 +224,8 @@ pub struct Settings {
     /// until a connection is saved; an earlier Hold keeps the key, as every unknown one.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub connections: serde_json::Value,
-    /// The groups of the connections, in their order, empty ones included (decision 35).
+    /// The folders of the connections, as paths, in their order, empty ones included
+    /// (decision 35).
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub connection_groups: serde_json::Value,
     /// The number of the next connection's identifier (`c<n>`), so that none is reused.

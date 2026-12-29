@@ -320,15 +320,21 @@ async function openContext(browser, base, shot, { theme, scale = 2 }) {
               : null;
           // Paramètres › Connexions: a connection's form as Rust writes it (states.cjs `connectionForms`)
           if (cmd === "connection_form") return snap.connectionForms?.[args.id] ?? null;
-          // « Passer par » and the bastions (states.cjs, `bastionScenes`)
+          // « Bastion » and the bastions (states.cjs, `bastionScenes`)
           if (cmd === "connection_route")
             return {
               jump: args.form.host === "labo" && !args.form.bastion ? "rebond.exemple.fr" : null,
               program: null,
               line: args.form.bastion === "b9" ? "Le bastion de srv-perdu n'existe plus : choisissez-en un autre dans la connexion." : null,
             };
+          if (cmd === "bastion_create_from") return { id: "b3", line: null, refusals: [], gone: false };
           if (cmd === "bastion_route") return { jump: null, program: args.form.address?.includes("client") ? "connect.exe" : null, line: null };
           if (cmd === "bastion_form") return snap.bastionForms?.[args.id] ?? null;
+          // a folder renamed: refused (states.cjs `folderRefusal`), else as Rust answers one that is gone
+          if (cmd === "connection_folder_rename") {
+            if (snap.folderRefusal) throw snap.folderRefusal;
+            return args.path;
+          }
           if (cmd === "bastion_delete_question") return snap.bastionDelete ?? null;
           // the AWS profiles of an S3 connection's « Profil » (states.cjs `s3Profiles`; the mockup's « perso »)
           if (cmd === "s3_profiles") return snap.s3Profiles ?? ["default", "perso"];
@@ -424,7 +430,12 @@ async function render(browser, base, shot) {
     if (shot.settingsAct?.fill) await page.fill(shot.settingsAct.fill[0], shot.settingsAct.fill[1]);
     for (const k of shot.settingsAct?.press ?? []) await page.keyboard.press(k);
     // (clicks one after the other, and fields filled, then what Rust publishes: the test of a bastion)
-    for (const [what, value] of shot.settingsAct?.steps ?? []) await (value === undefined ? page.click(what) : page.fill(what, value));
+    for (const [what, value] of shot.settingsAct?.steps ?? []) {
+      // a click; a text typed; `{ press }`, a key on it
+      if (value === undefined) await page.click(what);
+      else if (typeof value === "string") await page.fill(what, value);
+      else await page.press(what, value.press);
+    }
     if (shot.settingsAct?.connections)
       await page.evaluate((next) => window.__holdEmit("hold://snapshot", next), {
         ...snapshot,

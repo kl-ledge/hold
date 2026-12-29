@@ -1,6 +1,6 @@
 # Paramètres et connexions : une vue plus claire, des sous-dossiers
 
-Date : 2026-12-29 · État : **à valider par le propriétaire.** La maquette est validée (2026-12-29). Rien n'est codé.
+Date : 2026-12-29 · État : **approuvé par le propriétaire le 2026-12-29**, maquette comprise. Codé sur la branche `feat/connection-folders` ; la recette sous Windows reste à faire ([`2026-12-29-reglages-connexions.md`](../recette/2026-12-29-reglages-connexions.md)).
 
 Maquette : [`docs/mockups/reglages-connexions/index.html`](../mockups/reglages-connexions/index.html), cliquable, à ouvrir dans un navigateur ; « Vue actuelle » y montre l'écran d'aujourd'hui. Elle est faite avec le HTML et le CSS de Hold. Les premières propositions sont dans [`propositions.html`](../mockups/reglages-connexions/propositions.html).
 
@@ -23,7 +23,6 @@ Le propriétaire n'aime pas la manière dont s'affichent les réglages et les co
 
 - Ajouter, retirer ou renommer un réglage.
 - Réordonner les dossiers à la main : un nouveau dossier se place en dernier dans son parent. **(E)**
-- Un bastion pour FTP ou S3.
 - L'import et l'export de connexions.
 
 ### Ce qui serait un échec
@@ -91,8 +90,8 @@ Les sous-dossiers s'enregistrent en **chemins** dans les clés d'aujourd'hui (`g
 | Type | Serveur | Identification |
 |---|---|---|
 | SFTP | Nom, Adresse, Bastion, Dossier | Authentification, clé ou mot de passe, Retenir, Empreinte de l'hôte |
-| FTP | Nom, Adresse, Chiffrement, Mode, Dossier | Anonyme, Mot de passe, Retenir |
-| S3 | Nom, Adresse, Service, Point d'accès, Région, style d'adresse, Dossier | Accès, Profil ou clés, Retenir |
+| FTP | Nom, Adresse, Chiffrement, Bastion, Proxy, Mode, Dossier | Anonyme, Mot de passe, Retenir |
+| S3 | Nom, Adresse, Service, Point d'accès, Région, style d'adresse, Bastion, Dossier | Accès, Profil ou clés, Retenir |
 | SMB | Nom, Adresse, Lettre de lecteur, Dossier | Compte, Utilisateur, Mot de passe, Retenir, Oublier |
 
 - Les champs, leurs textes, leurs refus et leurs règles sont ceux d'aujourd'hui.
@@ -110,7 +109,7 @@ Un champ de texte qui propose les dossiers existants. `/` fait un sous-dossier, 
 
 ### « Bastion »
 
-Il remplace « Passer par », en SFTP seulement.
+Il remplace « Passer par », en SFTP, S3 et FTP ([S3 et FTP](2026-12-29-hold-bastions-s3-ftp-design.md)).
 
 - **Vide** : connexion directe. « Aucun, connexion directe » en gris, et « Vide : Hold se connecte directement au serveur. » dessous.
 - **Choisir** : le champ ouvre la liste, « Aucun, connexion directe » puis les bastions avec leur adresse. Taper filtre par nom ou adresse. ↑ ↓, Entrée, Échap ; à l'ouverture, le choix actuel est sélectionné. La croix retire le bastion.

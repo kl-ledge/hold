@@ -169,6 +169,8 @@ export function SettingsWindow({
   const [current, setCurrent] = useState<SectionId>(settings.go ? "connections" : "general");
   // Connexions asks before its form changed is left (another section, the cross, Échap)
   const leaveGuard = useRef<LeaveGuard | null>(null);
+  // and its Échap, on a page, goes back to its list
+  const connectionsBack = useRef<(() => boolean) | null>(null);
   const guarded = (then: () => void) => {
     if (current === "connections" && leaveGuard.current?.(then)) return;
     then();
@@ -359,12 +361,14 @@ export function SettingsWindow({
         step(e.shiftKey ? -1 : 1, document.activeElement?.closest("nav") != null);
       } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        // in Connexions, Ctrl F goes to « Filtrer »
-        const field = current === "connections" ? document.querySelector<HTMLInputElement>(".hold-conn-filter input") : searchRef.current;
+        // in Connexions' list, Ctrl F goes to « Filtrer »
+        const filter = current === "connections" ? document.querySelector<HTMLInputElement>(".hold-conn-filter input") : null;
+        const field = filter ?? searchRef.current;
         field?.focus();
         field?.select();
       } else if (e.key === "Escape" && !e.repeat && !e.defaultPrevented) {
         e.preventDefault();
+        if (current === "connections" && connectionsBack.current?.()) return;
         closeGuarded();
       }
     };
@@ -498,10 +502,10 @@ export function SettingsWindow({
         <main className="hold-set-main" data-page={section === "connections" ? "connections" : OWN_PAGES.includes(section) ? "wide" : "form"}>
           {/* (a box of its own only under 560 px of height, where the head scrolls with the page: spec 0.8.1) */}
           <div ref={scrollRef} className="hold-set-scroll">
-            {section !== "keys" && (
+            {section !== "keys" && section !== "connections" && (
               <div className="hold-set-head">
                 <h1>{shown.section.name}</h1>
-                <p>{searching ? foundText(shown.found, query.trim()) : (shown.section.leadShown ?? shown.section.lead)}</p>
+                <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
               </div>
             )}
             {broken && (
@@ -572,7 +576,7 @@ export function SettingsWindow({
                 locked={broken !== null}
                 openIn={openIn}
                 guard={leaveGuard}
-                close={closeWindow}
+                back={connectionsBack}
               />
             )}
             {section === "unsent" && <UnsentSection items={unsent} question={question} locked={broken !== null} />}

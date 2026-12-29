@@ -434,7 +434,7 @@
   color: var(--at-ink2);
   white-space: nowrap;
 }
-.hold-settings .hold-set-seg-option[aria-checked="true"] {
+.hold-settings .hold-set-seg-option:is([aria-checked="true"], [aria-selected="true"]) {
   background: var(--at-raise);
   color: var(--at-ink);
   font-weight: 500;
@@ -1773,23 +1773,37 @@
   height: 28px;
 }
 
-/* Paramètres › Connexions (sources distantes, PR 5; mockup `docs/mockups/sources-distantes/Reglages.dc.html`) */
-.hold-conn {
+/* Paramètres › Connexions (mockup `docs/mockups/reglages-connexions`): a list of 900 px at most, or a page of 820 px. Its
+   heads scroll with it at every height, so a page's bottom line always stays. */
+[data-page="connections"] > .hold-set-scroll {
+  display: contents;
+}
+.hold-conn,
+.hold-conn-page {
   flex: 1;
   min-height: 0;
   display: flex;
-}
-.hold-conn-list {
-  width: 340px;
-  flex: none;
-  display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--at-line);
 }
+.hold-conn-page {
+  outline: 0; /* (it has the keyboard as it opens, for a screen reader and Tab: nothing to show) */
+}
+.hold-conn h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+}
+.hold-conn-top,
 .hold-conn-tools {
   display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 12px 16px;
+}
+.hold-conn-tools {
+  flex-wrap: wrap;
 }
 .hold-settings .hold-conn-new {
   height: 32px;
@@ -1800,8 +1814,9 @@
   font-weight: 600;
 }
 .hold-conn-filter {
-  flex: 1;
-  min-width: 0;
+  flex: 0 1 260px;
+  min-width: 160px;
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1829,70 +1844,216 @@
   color: var(--at-ink);
   font: inherit;
 }
+/* (its own cross, neutral as the field « Bastion »'s: the browser's is blue) */
+.hold-conn-filter input::-webkit-search-cancel-button {
+  display: none;
+}
+.hold-settings .hold-conn-filter-clear {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-right: -7px;
+  border-radius: 6px;
+  color: var(--at-ink2);
+  font-size: 16px;
+}
 .hold-conn-filter:focus-within {
   border-color: var(--at-coral);
 }
-.hold-conn-rows {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 0 8px 12px;
+/* the field's own border says where the keyboard is: no second ring inside it, as « Chercher un réglage » */
+.hold-settings .hold-conn-filter input:focus-visible {
+  outline: none;
 }
-.hold-conn-cap {
+/* a folder's heading: its path, whose parents open their menu, then its two buttons. The parents are cut before its own
+   name; a name being edited may have its refusal under it, so all is on the first line. */
+.hold-conn-folder-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 16px 0 4px;
+  padding: 3px 0;
+}
+.hold-conn-folder {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  margin: 0;
+  font-size: 14px;
+  line-height: 28px;
+  font-weight: 500;
+}
+.hold-settings .hold-conn-folder-line button {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 10px 10px 4px;
-  font-size: 11px;
-  line-height: 18px;
-  font-weight: 600;
-  color: var(--at-ink2);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  height: 28px;
+  border-radius: 7px;
 }
-.hold-conn-cap svg {
+.hold-conn-folder-line svg {
   flex: none;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.6;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
+  color: var(--at-ink2);
 }
-.hold-conn-group-field {
+.hold-conn-folder > svg {
+  margin: 6px 4px 0 0;
+}
+.hold-settings .hold-conn-folder .hold-conn-fold {
+  width: 22px;
+  padding-left: 3px;
+}
+.hold-conn-fold svg {
+  stroke-width: 1.4;
+  transition: transform 120ms;
+}
+.hold-conn-fold[data-folded] svg {
+  transform: rotate(-90deg);
+}
+.hold-settings .hold-conn-folder .hold-conn-seg {
+  flex: 0 1000 auto;
+  display: block;
+  min-width: 16px;
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-conn-seg:not(:disabled):hover,
+.hold-settings .hold-conn-seg[aria-expanded="true"],
+.hold-settings .hold-conn-act:hover,
+.hold-settings .hold-conn-act[aria-expanded="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+.hold-conn-slash {
+  white-space: pre;
+  flex: none;
+  font-weight: 400;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-conn-folder .hold-conn-own {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 4px;
+}
+.hold-conn-folder-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-conn-rename {
+  flex: 0 1000000 280px; /* (it gives its place before the parents) */
+  min-width: 160px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  text-transform: none;
-  letter-spacing: 0;
+  gap: 4px;
+  margin: 0 4px;
 }
-.hold-conn-row {
+.hold-conn-rename > .hold-set-input {
+  flex: none;
+  width: 100%;
+  height: 28px;
+}
+/* « Sous-dossier » shows under the mouse or with the keyboard in its heading, always where there is no mouse */
+.hold-settings .hold-conn-act {
+  gap: 6px;
+  padding: 0 6px;
+  font-size: 13px;
+  color: var(--at-ink2);
+}
+@media (hover: hover) {
+  .hold-conn-folder-line:not(:hover, :focus-within) > .hold-conn-sub {
+    opacity: 0;
+  }
+}
+/* its menu: where the button or the right click was, kept in the window by the view */
+.hold-menu.hold-conn-menu {
+  position: fixed;
+  z-index: 20;
+  width: max-content;
+  min-width: 230px;
+  max-width: min(360px, calc(100vw - 8px));
+  max-height: min(330px, calc(100vh - 8px));
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+.hold-conn-menu > .hold-menu-item {
+  flex: none;
+}
+.hold-conn-menu > .hold-menu-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-conn-menu svg {
+  color: var(--at-ink2);
+  stroke-linejoin: round;
+}
+/* what takes the row or the folder dragged over it: a line above a row, which comes after it (as Favoris); the block, the
+   parent or, elsewhere, the whole list in a frame */
+.hold-conn-scroll [data-over]:not(.hold-conn-row) {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 2px;
+}
+.hold-conn-blocks > section[data-over] {
+  border-radius: 12px;
+}
+.hold-settings .hold-conn-row[data-over] {
+  box-shadow: inset 0 2px var(--at-coral);
+}
+.hold-conn-scroll[data-over] {
+  outline: 2px solid var(--at-coral);
+  outline-offset: -6px;
+}
+.hold-conn-folder-count {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--at-ink2);
+}
+.hold-conn-card-list {
+  overflow: hidden;
+  border: 1px solid var(--at-line);
+  border-radius: 12px;
+  background: var(--at-card);
+}
+.hold-conn-blocks > .hold-conn-card-list {
+  margin-top: 16px;
+}
+.hold-conn-empty {
+  margin: 0;
+  padding: 13px 16px;
+  border: 1px dashed var(--at-line2);
+  border-radius: 12px;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-conn-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 48px;
-  padding: 0 10px;
-  border-radius: 8px;
-  outline: 0;
-  cursor: default;
+  gap: 12px;
+  width: 100%;
+  min-height: 54px;
+  padding: 7px 16px;
+  box-sizing: border-box;
+  text-align: left;
 }
-.hold-conn-row[aria-selected="true"] {
+.hold-settings .hold-conn-row + .hold-conn-row {
+  border-top: 1px solid var(--at-line);
+}
+.hold-settings .hold-conn-row:hover {
   background: var(--at-raise);
-  box-shadow: 0 0 0 1px var(--at-line2);
 }
-.hold-conn-row:focus-visible {
-  box-shadow: 0 0 0 1px var(--at-coral);
-}
-.hold-conn-grip {
-  flex: none;
-  width: 8px;
-  color: var(--at-ink2);
-  font-size: 10px;
-  letter-spacing: -1px;
-  line-height: 6px;
-  opacity: 0.45;
-}
-.hold-conn-row[aria-selected="true"] .hold-conn-grip {
-  opacity: 1;
+.hold-settings .hold-conn-row:focus-visible {
+  outline-offset: -2px; /* (inside the card, which cuts what goes past it) */
+  border-radius: 12px;
 }
 .hold-conn-icon {
   flex: none;
@@ -1908,17 +2069,13 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* A row that lacks place: the address is cut first, as it asks for no width of its own; then the bastion leaves the row,
+   then the kind (each wraps under the one line shown); the name is cut last. */
 .hold-conn-text {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  line-height: 18px;
-}
-.hold-conn-line {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
 }
 .hold-conn-name,
 .hold-conn-addr {
@@ -1927,53 +2084,107 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hold-conn-row[aria-selected="true"] .hold-conn-name {
-  font-weight: 500;
-}
-.hold-conn-row[data-new] .hold-conn-name {
-  font-style: italic;
+.hold-conn-addr {
+  width: 0;
+  min-width: 100%;
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: 12px;
   color: var(--at-ink2);
+}
+.hold-conn-meta {
+  flex: 0 100000 auto;
+  min-width: 0;
+  height: 24px;
+  overflow: hidden;
+  display: flex;
+  flex-flow: row-reverse wrap;
+}
+/* (of no width: the first of its line, so that the kind too can go under it) */
+.hold-conn-meta::before {
+  content: "";
+  height: 24px;
 }
 .hold-conn-kind {
   flex: none;
-  font-size: 11px;
+  width: 44px;
+  line-height: 24px;
   color: var(--at-ink2);
 }
-.hold-conn-addr {
-  font-family: "Geist Mono", ui-monospace, monospace;
-  font-size: 11px;
-  color: var(--at-ink2);
-}
-.hold-conn-foot {
-  padding: 10px 16px;
-  border-top: 1px solid var(--at-line);
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--at-ink2);
-}
-.hold-conn-form {
-  flex: 1;
-  min-width: 0;
+.hold-conn-via {
+  flex: none;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  height: 24px;
+  margin-right: 12px;
+  padding: 0 9px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--at-wash);
+}
+.hold-conn-via > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-conn-via svg {
+  width: 14px;
+  height: 14px;
+  color: var(--at-coral);
+}
+.hold-conn-via[data-refused] {
+  color: var(--at-coral);
+}
+.hold-conn-go,
+.hold-conn-back svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-conn-go {
+  color: var(--at-ink2);
 }
 .hold-conn-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 20px 32px;
+  padding: 22px 32px 28px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.hold-conn-scroll > * {
+  flex: none;
+  width: 100%;
+  max-width: 820px;
+  box-sizing: border-box;
+  margin-left: auto;
+  margin-right: auto;
+}
+.hold-conn-scroll[data-list] > * {
+  max-width: 900px;
+}
+.hold-conn-scroll[data-list] > [role="tabpanel"] {
+  flex: 1 0 auto; /* (to the bottom: a connection dropped there leaves its folder) */
+  margin-top: -14px; /* (the blocks bring their own space) */
+}
+/* (the way back: as wide as its words, on the page's left edge) */
+.hold-settings .hold-conn-back {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  padding: 0 12px;
+  margin-left: max(0px, (100% - 820px) / 2);
 }
 .hold-conn-type-head {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-.hold-conn-type-title {
-  font-size: 16px;
-  font-weight: 600;
 }
 .hold-conn-type-text,
 .hold-conn-once {
@@ -1982,12 +2193,10 @@
 .hold-conn-once {
   font-size: 12px;
 }
-/* Connexions without any connection (mockup connexions-vide, B): a short page, at most 560 px wide */
+/* no connection, no bastion, nothing found */
 .hold-conn-none {
   display: block;
-  padding: 10px;
-  font-size: 12px;
-  line-height: 18px;
+  margin: 24px 0 0;
   color: var(--at-ink2);
 }
 .hold-conn-nothing {
@@ -1995,18 +2204,18 @@
   flex-direction: column;
   gap: 6px;
   max-width: 560px;
+  margin-top: 24px;
+  color: var(--at-ink2);
 }
-.hold-conn-nothing > span:nth-child(n + 3) {
-  padding-top: 8px;
-}
-.hold-settings .hold-conn-nothing .hold-conn-button {
-  padding: 0 12px;
+.hold-conn-nothing-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--at-ink);
 }
 .hold-conn-cards {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  max-width: 760px;
 }
 .hold-settings .hold-conn-card {
   display: flex;
@@ -2087,6 +2296,53 @@
   grid-template-columns: 128px minmax(0, 1fr);
   gap: 6px 12px;
   align-items: start;
+}
+/* (a line is two cells of a grid, but in a card, where it is a row) */
+.hold-conn-line {
+  display: contents;
+}
+/* A connection's page: the two cards « Serveur » and « Identification » (mockup `reglages-connexions`, #A.3.p). Not
+   clipped: a list opens out of a row. */
+.hold-form-card h2 {
+  margin: 6px 0 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.hold-form-box {
+  border: 1px solid var(--at-line);
+  border-radius: 12px;
+  background: var(--at-card);
+}
+.hold-form-box > .hold-conn-line {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 9px 16px;
+}
+.hold-form-box > .hold-conn-line + .hold-conn-line {
+  border-top: 1px solid var(--at-line);
+}
+.hold-form-box .hold-conn-cell {
+  gap: 3px;
+}
+.hold-form-box .hold-conn-label {
+  padding-top: 0;
+  color: var(--at-ink);
+}
+h1.hold-conn-title {
+  display: block;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: hidden;
+  font-size: 22px;
+  line-height: 30px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .hold-conn-label {
   padding-top: 7px;
@@ -2187,10 +2443,6 @@
 .hold-settings .hold-conn-new:disabled {
   opacity: 0.45;
 }
-.hold-conn-menu {
-  position: fixed;
-  width: 200px;
-}
 /* (under 760 px of height the form scrolls; its bottom line stays: spec) */
 .hold-set-foot[hidden] {
   display: none;
@@ -2202,70 +2454,76 @@
 .hold-conn-controls > .hold-set-seg .hold-set-seg-option {
   flex: 1;
 }
-.hold-conn-cap svg {
-  transition: transform 120ms;
-}
-.hold-conn-cap[data-folded] svg {
-  transform: rotate(-90deg);
-}
 .hold-conn-controls .hold-set-check {
   text-align: left;
 }
 
-/* Bastions (mockup sources-distantes/bastions): under the connections' list, always there; past four, they scroll */
-.hold-conn-list > .hold-conn-foot {
-  flex: none;
-}
-.hold-conn-line > .hold-conn-kind {
-  /* (« · par … » is cut before the connection's name; « SFTP » alone never is) */
-  flex: 1 1 0;
-  min-width: 28px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hold-bast {
-  flex: none;
-  padding: 4px 8px 10px;
-  border-top: 1px solid var(--at-line);
-}
-.hold-bast-head {
-  justify-content: space-between;
-  padding: 6px 4px 4px 10px;
-}
-.hold-settings .hold-bast-fold {
+/* A field that suggests (« Dossier »): its list under it, as wide. */
+.hold-combo {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  color: inherit;
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.hold-bast-count {
-  font-weight: 400;
+.hold-combo > .hold-conn-input[data-clear] {
+  padding-right: 34px;
 }
-.hold-settings .hold-bast-add {
-  height: 24px;
-  padding: 0 8px;
+.hold-combo > .hold-conn-input[data-icon] {
+  padding-left: 36px;
+}
+.hold-combo-icon {
+  position: absolute;
+  top: 9px;
+  left: 10px;
+  display: flex;
+  color: var(--at-ink2);
+  pointer-events: none;
+}
+/* (something is chosen: the cross is there) */
+.hold-combo-icon:has(+ [data-clear]) {
+  color: var(--at-coral);
+}
+.hold-combo-menu .hold-set-option svg {
+  stroke: var(--at-ink2);
+  stroke-width: 1.8;
+}
+.hold-settings .hold-combo-clear {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 26px;
+  height: 26px;
   border-radius: 6px;
-  background: var(--at-raise);
-  color: var(--at-ink);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-  white-space: nowrap;
+  color: var(--at-ink2);
+  font-size: 16px;
 }
-.hold-settings .hold-bast-add:disabled,
+.hold-set-menu.hold-combo-menu {
+  top: 35px;
+  width: 100%;
+  max-height: min(240px, 60vh);
+  overflow-y: auto;
+}
+.hold-combo-menu > * {
+  flex-shrink: 0;
+}
+/* (the detail right after its name) */
+.hold-combo-menu .hold-set-option-text:not(:last-child) {
+  flex: 0 1 auto;
+}
+.hold-combo-detail {
+  color: var(--at-ink2);
+}
+.hold-combo-note {
+  margin: 0;
+  padding: 7px 10px;
+  color: var(--at-ink2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* Bastions (mockup sources-distantes/bastions) */
 .hold-settings .hold-conn-button[aria-disabled="true"] {
   opacity: 0.45;
-}
-.hold-bast-rows {
-  max-height: 194px; /* (four rows, and the outline of the one open) */
-  margin: 0 -1px;
-  padding: 1px;
-  overflow-y: auto;
 }
 .hold-settings .hold-bast-icon {
   flex: none;
@@ -2273,21 +2531,54 @@
   stroke: currentColor;
   stroke-width: 1.8;
 }
-.hold-bast-used {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-  padding-top: 7px;
+/* The tab « Bastions » (mockup `reglages-connexions`, #A.3.b): a sentence, then a block for each bastion */
+.hold-bast-what {
+  margin: 14px 0 0;
+  color: var(--at-ink2);
 }
-.hold-settings .hold-bast-used button {
+.hold-bast-block {
+  margin-top: 12px;
+}
+.hold-bast-auth {
+  flex: none;
+  color: var(--at-ink2);
+}
+.hold-bast-leads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 7px 16px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--at-line);
+  color: var(--at-ink2);
+}
+.hold-settings .hold-bast-leads button {
   max-width: 100%;
-  text-align: left;
-  overflow-wrap: anywhere;
-  text-decoration: underline;
-  text-decoration-color: var(--at-line2);
-  text-underline-offset: 3px;
+  height: 26px;
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 7px;
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+/* a bastion's page: the rows of the connections that go through it, in their card */
+.hold-bast-free {
+  margin: 0;
+  padding: 14px 16px;
+  color: var(--at-ink2);
+}
+.hold-form-box > .hold-conn-row:first-child {
+  border-radius: 11px 11px 0 0;
+}
+.hold-form-box > .hold-conn-row:last-child {
+  border-radius: 0 0 11px 11px;
+}
+.hold-form-box > .hold-conn-row:only-child {
+  border-radius: 11px;
 }
 /* The windows and the menus shared with the panes, whose own buttons `.hold-settings button` would strip */
 .hold-settings .hold-modal-button {
@@ -2299,17 +2590,7 @@
 .hold-settings .hold-menu-item {
   padding: 0 10px;
 }
-/* « Passer par »: the field as « Groupe »'s, its menu Hold's own; the bastion's name, then its address in Geist Mono */
-.hold-settings .hold-set-select[data-refused] {
-  color: var(--at-coral);
-}
-.hold-via-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* A bastion's address in the list of « Bastion », after its name */
 .hold-via-address {
   flex: 1 100 0;
   min-width: 0;
@@ -2320,21 +2601,8 @@
   font-size: 11px;
   color: var(--at-ink2);
 }
-.hold-via-mark {
-  flex: none;
-  width: 12px;
-  color: var(--at-coral);
-}
 .hold-conn-controls > .hold-conn-wide {
   min-width: 0;
-}
-.hold-set-menu.hold-via-menu {
-  top: 36px;
-  max-height: 60vh;
-  overflow-y: auto;
-}
-.hold-via-menu > * {
-  flex-shrink: 0;
 }
 /* « Ajouter un bastion »: Paramètres' dialog, the form's own bar under it */
 .hold-bast-dialog {
@@ -2352,31 +2620,26 @@
   padding: 12px 24px;
 }
 
-/* Connexions, narrow (spec 0.8.1's widths): under 1040 the label above its setting and a list of 260 px, under 720 of 220 px;
-   the margins 20 px, the buttons on a second line when the place lacks, never out of sight. */
+/* Connexions, narrow (spec 0.8.1's widths): under 1040 the label above its setting, the margins 20 px, the buttons on a
+   second line when the place lacks, never out of sight. */
 @media (width < 1040px) {
-  .hold-conn-list {
-    width: 260px;
-  }
-  .hold-conn-tools {
-    flex-wrap: wrap;
-  }
-  .hold-conn-filter {
-    flex-basis: 110px;
-  }
   .hold-conn-scroll,
   .hold-conn-bar {
     padding-left: 20px;
     padding-right: 20px;
   }
-  .hold-conn-form .hold-conn-grid {
+  .hold-conn-page .hold-conn-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .hold-conn-form .hold-conn-label {
+  .hold-conn-page .hold-conn-label {
     padding-top: 4px;
   }
-  .hold-conn-form .hold-conn-label:empty {
+  .hold-conn-page .hold-conn-label:empty {
     display: none;
+  }
+  .hold-form-box > .hold-conn-line {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
   .hold-conn-actions {
     flex-wrap: wrap;
@@ -2395,12 +2658,6 @@
     flex-basis: 100%;
   }
 }
-@media (width < 720px) {
-  .hold-conn-list {
-    width: 220px;
-  }
-}
-
 /* Paramètres › « Modifications non renvoyées » and « Anciens fichiers gardés » (maquette sources-distantes/rubriques-f4) */
 .hold-f4-list {
   flex: 1;

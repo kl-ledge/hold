@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-folder-rename"
+description = "Enables the connection_folder_rename command without any pre-configured scope."
+commands.allow = ["connection_folder_rename"]
+
+[[permission]]
+identifier = "deny-connection-folder-rename"
+description = "Denies the connection_folder_rename command without any pre-configured scope."
+commands.deny = ["connection_folder_rename"]

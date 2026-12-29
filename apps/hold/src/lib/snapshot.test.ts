@@ -494,6 +494,10 @@ test("the bastions, and the questions of their test, pass the guard", () => {
   expect(pass({ bastionTrial: { ...reached, question: undefined } })).toBe(false);
   expect(pass({ bastionTrial: { ...reached, trial: null } })).toBe(false);
   expect(pass({ bastions: [{ ...connections.bastions[0]!, usedBy: null }] })).toBe(false);
+  expect(connections.bastions.map((b) => b.auth)).toEqual(["key", "agent"]);
+  expect(pass({ bastions: [{ ...connections.bastions[0]!, auth: "password" }] })).toBe(true);
+  expect(pass({ bastions: [{ ...connections.bastions[0]!, auth: "pin" }] })).toBe(false);
+  expect(pass({ bastions: [{ ...connections.bastions[0]!, auth: undefined }] })).toBe(false);
   expect(pass({ bastionsFolded: undefined })).toBe(false);
   expect(pass({ list: [{ ...connections.list[0]!, via: 1 }] })).toBe(false);
 });
