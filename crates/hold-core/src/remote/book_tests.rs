@@ -261,13 +261,13 @@ fn moved_and_merged_folders_keep_every_connection_in_sight() {
     let moved = book.folder_move("Clients", Some("Perso/Archive"));
     assert_eq!(moved.as_deref(), Some("Perso/Archive/Clients"));
     held(&book);
-    // its « prod » meets the « Prod » one level up, written in another case
     assert_eq!(
         book.folder_move("Perso/Archive/Clients/Prod", Some("Perso"))
             .as_deref(),
         Some("Perso/Prod")
     );
     held(&book);
+    // its « prod » meets the « Prod » one level up, written in another case
     book.folder_remove("Perso/Archive");
     held(&book);
     let group = |i: usize| book.connections()[i].group.as_deref();

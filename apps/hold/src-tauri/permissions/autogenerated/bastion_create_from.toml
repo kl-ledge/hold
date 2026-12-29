@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bastion-create-from"
+description = "Enables the bastion_create_from command without any pre-configured scope."
+commands.allow = ["bastion_create_from"]
+
+[[permission]]
+identifier = "deny-bastion-create-from"
+description = "Denies the bastion_create_from command without any pre-configured scope."
+commands.deny = ["bastion_create_from"]

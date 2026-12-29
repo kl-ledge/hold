@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connection-folder-move"
+description = "Enables the connection_folder_move command without any pre-configured scope."
+commands.allow = ["connection_folder_move"]
+
+[[permission]]
+identifier = "deny-connection-folder-move"
+description = "Denies the connection_folder_move command without any pre-configured scope."
+commands.deny = ["connection_folder_move"]
