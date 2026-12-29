@@ -74,6 +74,7 @@ Un dossier par version, `apps/hold/whats-new/<x.y.z>/` : `notes.json`, et pour c
 
 - **Textes** : le `build.rs` de `hold-core` embarque les `notes.json`, et la vue les reçoit de Rust avec l'état. Aucun `fetch()`, que la CSP de production refuse (piège de Berth).
 - **Clips** : Vite les embarque par `import.meta.glob` (adresses seulement), servis par l'application, sans réseau. **La CSP change** : `media-src` ne permet aujourd'hui que `hold-view`, il lui faut `'self'`. Sans cela, les clips marcheraient en développement et seraient refusés sur la version installée. Un test lit `tauri.conf.json` et le vérifie.
+- **Avancer dans un clip** : Tauri sert ses fichiers entiers, sans tenir compte de `Range`, et un clic sur la barre ferait repartir la vidéo du début. Les deux fenêtres complètent donc sa réponse pour les `.webm` (`apps/hold/src-tauri/src/clips.rs`) : 206 pour une plage, 416 hors du fichier, le fichier entier sinon.
 - **Format (E)** : WebM VP9, 864 × 540, 30 images par seconde, sans son, 45 s et 3 Mo au plus, aussi court que possible. Ledge fait du MP4 H.264, que le Chromium des tests ne lit pas ; WebView2 lit les deux. Les clips d'exemple font moins de 300 Ko.
 - **Trois versions au plus** dans le dossier, pour la taille de l'installeur : la plus ancienne sort quand une nouvelle entre, l'historique git la garde.
 - **Contenu** : la vraie interface, en français, avec des données inventées (« Anonymize everything » vaut pour chaque image), un pointeur et une légende courte par étape.

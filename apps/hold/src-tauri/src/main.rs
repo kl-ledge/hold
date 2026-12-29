@@ -9,6 +9,7 @@
 
 mod agents;
 mod app;
+mod clips;
 mod commands;
 mod drop_in;
 mod icons;

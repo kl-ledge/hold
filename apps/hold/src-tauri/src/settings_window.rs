@@ -82,6 +82,8 @@ fn make(app: &AppHandle, theme: Option<Theme>) -> tauri::Result<()> {
     // Favoris' rows are dragged with HTML5's drag and drop, which WebView2 only gives once Tauri's own handler is off
     // (this window takes no files dropped from Explorer)
     .disable_drag_drop_handler()
+    // (« Quoi de neuf » opened again from À propos)
+    .on_web_resource_request(crate::clips::by_range)
     .build()?;
     // (« Taille de l'interface » before it shows, as the files window)
     let zoom = crate::publish::zoom_of(hub.snapshot().theme.ui_scale);
