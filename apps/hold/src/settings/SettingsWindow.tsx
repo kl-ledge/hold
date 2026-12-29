@@ -29,7 +29,10 @@ import type {
   SettingsView,
   ThemeView,
   UpdateView,
+  WhatsNewNotes,
 } from "../lib/snapshot";
+import { version } from "../../package.json";
+import { WhatsNew } from "../views/WhatsNew";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
@@ -120,7 +123,8 @@ const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset
  * Ctrl =, Ctrl - and Ctrl 0 (or the keys they were changed to) change Taille de l'interface here too, as in the files
  * window (decision of the owner, 2026-12-24); both windows follow, the bottom line says it.
  * @param props - `settings`, `theme` and `keymap`, from the snapshot; `pane`, the active pane's folder; `update`, where
- * Hold's own update stands; `connections` and `offered`, Connexions' list and the kinds offered; `openIn`, opens a
+ * Hold's own update stands; `latest`, the latest release's notes, which À propos opens again over the window;
+ * `connections` and `offered`, Connexions' list and the kinds offered; `openIn`, opens a
  * connection in the files window's active tab (`null` when there is none).
  * @returns The window's content.
  */
@@ -130,6 +134,7 @@ export function SettingsWindow({
   keymap = [],
   pane = null,
   update = NOT_CHECKED,
+  latest = null,
   connections = NO_CONNECTIONS,
   offered = [],
   openIn = null,
@@ -142,6 +147,7 @@ export function SettingsWindow({
   keymap?: readonly KeyBinding[];
   pane?: string | null;
   update?: UpdateView;
+  latest?: WhatsNewNotes | null;
   connections?: ConnectionsView;
   offered?: readonly RemoteKind[];
   openIn?: ((id: string) => void) | null;
@@ -164,11 +170,16 @@ export function SettingsWindow({
     then();
   };
   const closeGuarded = () => guarded(closeWindow);
+  // « Quoi de neuf », opened again from À propos: the window alone knows it, and closing it tells Hold nothing
+  const [reading, setReading] = useState(false);
+  const news = reading ? latest : null;
   // the drives' window asks for Connexions (« Nouvelle connexion… », « Gérer les connexions… », F4): the section
   // opens, then goes there and says so (`settings_went`)
   const goSeq = settings.go?.seq ?? 0;
   useEffect(() => {
-    if (goSeq > 0) setCurrent("connections");
+    if (goSeq === 0) return;
+    setCurrent("connections");
+    setReading(false);
   }, [goSeq]);
   const [query, setQuery] = useState("");
   const [confirm, setConfirm] = useState<SettingsSection | null>(null);
@@ -210,6 +221,12 @@ export function SettingsWindow({
     if (wasRemoving.current && !removing) document.querySelector<HTMLElement>(".hold-set-tree")?.focus();
     wasRemoving.current = removing !== null;
   }, [removing]);
+  // and once « Quoi de neuf » is gone, to « Revoir »
+  const wasReading = useRef(false);
+  useEffect(() => {
+    if (wasReading.current && !news) document.querySelector<HTMLElement>('[data-row="news"] button')?.focus();
+    wasReading.current = news !== null;
+  }, [news]);
   const searchRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
@@ -271,6 +288,7 @@ export function SettingsWindow({
     },
     pane,
     update,
+    news: { latest, open: () => setReading(true) },
   };
   const searching = query.trim() !== "";
   const [keysFoot, setKeysFoot] = useState<string | null>(null);
@@ -307,6 +325,14 @@ export function SettingsWindow({
     const onKey = (e: KeyboardEvent) => {
       // a dialog keeps the keyboard: Échap closes it, not the window
       if (confirm || removing) return;
+      // « Quoi de neuf » too; with the keyboard out of it (a click on the title bar), Échap still closes it
+      if (news) {
+        if (e.key === "Escape" && !e.defaultPrevented) {
+          e.preventDefault();
+          setReading(false);
+        }
+        return;
+      }
       const press = pressOf(e);
       const action = matchKey(keymap, press);
       if (action === "uiScaleUp" || action === "uiScaleDown" || action === "uiScaleReset") {
@@ -387,7 +413,8 @@ export function SettingsWindow({
   return (
     <div className="hold-settings">
       <SettingsTitleBar onClose={closeGuarded} />
-      <div className="hold-set-body">
+      {/* (under « Quoi de neuf », nothing takes a click or the keyboard) */}
+      <div className="hold-set-body" inert={news !== null}>
         <nav ref={navRef} aria-label="Rubriques des paramètres" className="hold-set-nav">
           <label className="hold-set-search" data-typed={searching || undefined}>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
@@ -613,6 +640,8 @@ export function SettingsWindow({
           }}
         />
       )}
+      {/* (nothing comes in front of it: the window's dialogs are asked from what it covers) */}
+      {news && <WhatsNew notes={[news]} installed={version} again behind={false} onClose={() => setReading(false)} />}
     </div>
   );
 }

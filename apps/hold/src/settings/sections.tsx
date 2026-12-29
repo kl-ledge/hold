@@ -21,6 +21,7 @@ import type {
   Terminal,
   ThemeView,
   UpdateView,
+  WhatsNewNotes,
 } from "../lib/snapshot";
 import { Check, RowButton, Segmented, Select, Swatches, Toggle, type Choice, type Swatch } from "./controls";
 
@@ -40,6 +41,8 @@ export interface SectionContext {
   pane: string | null;
   /** Where Hold's own update stands (À propos). */
   update: UpdateView;
+  /** The latest release's notes and the way to their page again (À propos); `null` without notes. */
+  news: { latest: WhatsNewNotes | null; open: () => void };
 }
 
 /** One line of a form: its label at left (240 px), its controls at right, a grey sentence under them. */

@@ -3616,3 +3616,8 @@ LOT6["nouveautes-versions"] = (s) => (s.whatsNew = { open: { from: "0.10.0", not
 LOT6["nouveautes-une"] = (s) => (s.whatsNew = { open: { from: null, notes: [OLDER] }, latest: OLDER });
 for (const name of ["nouveautes", "nouveautes-versions", "nouveautes-une"]) STATES.push({ name, state: "normal", split: true, ops6: name });
 STATES.push({ name: "nouveautes-etroite", state: "normal", ops6: "nouveautes", size: [720, 420] });
+// Paramètres › À propos with those notes (captures `a-propos`, 1180 × 720), then their page opened again (`rouverte`)
+LOT6["a-propos-nouveautes"] = (s) => (s.whatsNew = { open: null, latest: NEWS });
+const about = { state: "normal", ops6: "a-propos-nouveautes", settingsSection: "À propos", size: [1180, 720] };
+STATES.push({ ...about, name: "parametres-a-propos-nouveautes" });
+STATES.push({ ...about, name: "parametres-rouverte", settingsAct: { click: '[data-row="news"] button' } });
