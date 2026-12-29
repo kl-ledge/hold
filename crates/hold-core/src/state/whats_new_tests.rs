@@ -90,6 +90,51 @@ fn an_update_without_notes_is_marked_at_the_start() {
     assert_eq!(seen(&core).as_deref(), Some("0.13.1"));
 }
 
+/// A hidden Hold reads its file again before its window opens: the start decides from what
+/// the file says then.
+#[test]
+fn the_start_decides_from_the_version_of_that_moment() {
+    for installed in ["0.13.0", "0.13.1"] {
+        let mut core = core(Some("0.12.0"));
+        let all: &[Notes] = if installed == "0.13.0" {
+            &[notes("0.13.0")]
+        } else {
+            &[]
+        };
+        core.whats_new_from(all, installed, Origin::Kept);
+        let mut read = core.settings();
+        read.last_seen_version = Some("0.14.0".to_string());
+        let _ = core.reload_settings(Some(core.settings()), read, Vec::new());
+        core.start();
+        assert_eq!(open(&core), None, "{installed}");
+        assert_eq!(seen(&core).as_deref(), Some("0.14.0"), "{installed}");
+    }
+}
+
+#[test]
+fn a_run_told_to_wait_opens_and_marks_nothing() {
+    for installed in ["0.13.0", "0.13.1"] {
+        let mut core = core(Some("0.12.0"));
+        let all: &[Notes] = if installed == "0.13.0" {
+            &[notes("0.13.0")]
+        } else {
+            &[]
+        };
+        core.whats_new_from(all, installed, Origin::Kept);
+        core.whats_new_wait();
+        core.start();
+        assert_eq!(open(&core), None, "{installed}");
+        assert_eq!(seen(&core).as_deref(), Some("0.12.0"), "{installed}");
+    }
+}
+
+#[test]
+fn waiting_after_the_start_leaves_the_page_open() {
+    let mut core = opened();
+    core.whats_new_wait();
+    assert_eq!(open(&core), Some(vec!["0.13.0".to_string()]));
+}
+
 #[test]
 fn a_first_run_is_marked_even_hidden() {
     for origin in [Origin::FirstRun, Origin::SetAside] {

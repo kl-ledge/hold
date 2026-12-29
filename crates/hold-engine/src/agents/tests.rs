@@ -30,6 +30,7 @@ use hold_core::state::{
     AccountJob, AgentOpState, Conflict, ConnectError, Core, Effects, Env, Facts, IndexRoots,
     SearchJob,
 };
+use hold_core::whats_new::{Notes, Origin};
 
 use super::{AgentSources, Agents, Wire, session};
 use crate::finder::{FindIndex, FindSkip, FindSource, LateIndex, Member};
@@ -525,9 +526,19 @@ fn rig() -> Rig {
 /// A Hold on `D:\x`, listed, that has heard neither of the drives nor of their index, which is
 /// what `index` gives.
 fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
+    let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
+    let r = rig_hidden(core, index);
+    r.hub().intent(Core::start);
+    until("the first listing", || {
+        r.hub().snapshot().panes[0].tab.listing == ListingState::Ready
+    });
+    r
+}
+
+/// The Hold of `core`, not started: its window was never opened.
+fn rig_hidden(core: Core, index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
     let fake = Arc::new(Fake::default());
     let (asked, ctrl_f) = mpsc::channel();
-    let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
     let search = SearchConfig {
         start: Box::new(move |_: SearchStart| Arc::new(CtrlF(Mutex::new(asked)))),
         dir: PathBuf::from(r"C:\index"),
@@ -561,10 +572,6 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
             berth: None,
         },
     );
-    hub.intent(Core::start);
-    until("the first listing", || {
-        hub.snapshot().panes[0].tab.listing == ListingState::Ready
-    });
     let (to_front, fronts) = mpsc::channel();
     let (to_front, handle) = (Mutex::new(to_front), hub.handle());
     let sources = AgentSources {
@@ -1151,6 +1158,35 @@ fn show_opens_the_folder_and_comes_to_the_front() {
         let s = r.hub().snapshot();
         s.panes[0].tab.cursor_name.as_deref() == Some("b.txt")
     });
+}
+
+/// A hidden Hold an agent's show brings to the front: the news do not cover what it shows,
+/// and come at the next start.
+#[test]
+fn a_show_on_a_hidden_hold_keeps_the_news_for_later() {
+    let settings = Settings {
+        last_seen_version: Some("0.12.0".into()),
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\x"), Env::plain());
+    let notes = Notes {
+        version: "0.13.0".into(),
+        features: Vec::new(),
+    };
+    core.whats_new_from(&[notes], "0.13.0", Origin::Kept);
+    let r = rig_hidden(core, |fake| fake);
+    let path = r"D:\grand".into();
+    assert_eq!(r.agent().ask(Request::Show { path }), Reply::Done);
+    r.fronts.try_recv().expect("brought to the front");
+    // (the window the front opens starts Hold)
+    r.hub().intent_wait(Core::start);
+    assert_eq!(r.hub().snapshot().whats_new.open, None);
+    let seen = r
+        .hub()
+        .handle()
+        .read(|core| core.settings().last_seen_version)
+        .unwrap();
+    assert_eq!(seen.as_deref(), Some("0.12.0"));
 }
 
 /// The share answers once the agent has left, or its access was turned off: nothing moves.

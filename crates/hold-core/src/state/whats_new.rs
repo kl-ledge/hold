@@ -35,10 +35,10 @@ pub(crate) struct WhatsNew {
     /// The version that runs.
     installed: String,
     pub(crate) view: WhatsNewView,
-    /// What the first start opens.
-    opens: Option<WhatsNewOpen>,
-    /// The version the first start keeps as seen.
-    marks: Option<String>,
+    /// The notes the first start decides from, with the version seen at that moment: the
+    /// settings file may be read again before the window opens. `None` when that start has
+    /// nothing to decide.
+    pending: Option<Vec<Notes>>,
 }
 
 impl WhatsNew {
@@ -52,11 +52,18 @@ impl WhatsNew {
 
     /// The first [`Core::start`]: a window is there to show the page.
     pub(super) fn start(&mut self) {
-        if let Some(open) = self.opens.take() {
-            self.view.open = Some(open);
+        let Some(all) = self.pending.take() else {
+            return;
+        };
+        let at = whats_new::at_start(&all, &self.installed, self.seen.as_deref(), Origin::Kept);
+        if !at.show.is_empty() {
+            self.view.open = Some(WhatsNewOpen {
+                from: at.from,
+                notes: at.show,
+            });
         }
-        if let Some(version) = self.marks.take() {
-            self.seen = Some(version);
+        if at.seen.is_some() {
+            self.seen = at.seen;
         }
     }
 }
@@ -68,17 +75,21 @@ impl Core {
     /// the start, when a window can show it.
     pub fn whats_new_from(&mut self, all: &[Notes], installed: &str, origin: Origin) {
         let state = &mut self.whats_new;
-        let at = whats_new::at_start(all, installed, state.seen.as_deref(), origin);
         state.installed = installed.to_string();
         state.view.latest = whats_new::latest(all, installed);
-        state.opens = (!at.show.is_empty()).then_some(WhatsNewOpen {
-            from: at.from,
-            notes: at.show,
-        });
-        match origin {
-            Origin::FirstRun | Origin::SetAside => state.seen = at.seen.or(state.seen.take()),
-            Origin::Kept | Origin::NotKept => state.marks = at.seen,
+        state.pending = (origin == Origin::Kept).then(|| all.to_vec());
+        if matches!(origin, Origin::FirstRun | Origin::SetAside) {
+            let at = whats_new::at_start(all, installed, state.seen.as_deref(), origin);
+            if at.seen.is_some() {
+                state.seen = at.seen;
+            }
         }
+    }
+
+    /// Leaves the news for the next start: called before [`start`](Self::start), that start
+    /// opens no page and keeps no version. After it, nothing changes: a page open stays open.
+    pub fn whats_new_wait(&mut self) {
+        self.whats_new.pending = None;
     }
 
     /// Closes the page. `keep` (« Ne plus afficher » checked) keeps the installed version as

@@ -1505,7 +1505,8 @@ impl Core {
         }
         // (a file is read at last: what it says holds)
         fx.agents |= std::mem::take(&mut self.agents_access.held);
-        // (kept from the file: the next save must not write an older one over it)
+        // (what the file says holds, a version higher, lower or removed: the next save must
+        // not write the one from before over it)
         if changed!(last_seen_version) {
             self.whats_new.seen = read.last_seen_version.clone();
         }
