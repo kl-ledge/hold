@@ -27,6 +27,7 @@ import {
 } from "./connectionDraft";
 import { NEW_NAME, ConnectionForm } from "./connectionForm";
 import { ConnectionList, ConnectionTabs, ListHead, ONCE, type ConnectionsTab } from "./connectionList";
+import { useFolds } from "./folderActions";
 
 /** Section Connexions' lead, no longer drawn (mockup `Reglages.dc.html`, without « Importer depuis Total Commander », abandoned on 2026-12-25). */
 export const CONNECTIONS_LEAD =
@@ -68,8 +69,8 @@ export type Page =
   | { at: "list"; tab: ConnectionsTab }
   /** `folder`: the one the new connection goes in. */
   | { at: "type"; folder: string | null }
-  /** `id`: `null` for a new one. */
-  | { at: "connection"; id: string | null }
+  /** `id`: `null` for a new one, started in `folder`. */
+  | { at: "connection"; id: string | null; folder?: string | null }
   | { at: "bastion"; id: string };
 
 /** The button that adds, in either list: it has the keyboard when no row has. */
@@ -151,13 +152,8 @@ export function ConnectionsSection({
   const [ask, setAsk] = useState<Ask | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; text: string; forget: string | null } | null>(null);
   // the folders folded by a click on their title (the view's own: nothing is saved); kept, as the filter, under a page
-  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
-  const toggleFolder = (g: string) =>
-    setFolded((f) => {
-      const next = new Set(f);
-      if (!next.delete(g)) next.add(g);
-      return next;
-    });
+  const folds = useFolds(connections.groups);
+  const { folded, toggle: toggleFolder } = folds;
   const [hotCard, setHotCard] = useState<RemoteKind>(offered[0] ?? "smb");
   const cards = cardsOf(offered);
   const cardsRef = useRef<HTMLDivElement>(null);
@@ -174,7 +170,8 @@ export function ConnectionsSection({
   const [adding, setAdding] = useState<"field" | "section" | null>(null);
   const saved = savedId ? (connections.list.find((c) => c.id === savedId) ?? null) : null;
   const isNew = page.at === "connection" && page.id === null;
-  const dirty = draft !== null && (isNew ? filled(draft, password) : shape(draft) !== base || password !== "" || forgetServer);
+  const started = page.at === "connection" && isNew && draft !== null && filled(draft, password, page.folder ?? null);
+  const dirty = draft !== null && (isNew ? started : shape(draft) !== base || password !== "" || forgetServer);
   // dots in « Mot de passe »: Windows keeps one for the account as saved (design-ux m-l), while share and user are those
   const saved0 = base && base !== "null" ? (JSON.parse(base) as Draft) : null;
   const keeps = draft?.windowsKeeps === true && saved0 !== null && draft.share === saved0.share && draft.user === saved0.user && password === "";
@@ -285,16 +282,17 @@ export function ConnectionsSection({
     to.on =
       to.what === "tab" ? tab : (find(`[data-id="${to.what}"]`) ?? (left && typed ? find(".hold-conn-filter input") : null) ?? find(ADD) ?? tab);
     to.on?.focus();
-  }, [page, connections, folded, filter]);
+  }, [page, connections, folded, toggleFolder, filter]);
 
   /** Runs `then` once the form is left: asks first when it holds changes (spec, « Formulaire modifié et non appliqué »). */
   const leave = (then: () => void): boolean => {
-    if (isNew && draft && filled(draft, password)) {
+    if (started) {
       setAsk({ title: "Abandonner la nouvelle connexion ?", apply: false, then });
       return true;
     }
-    if (saved && dirty) {
-      setAsk({ title: `Les changements de ${saved.name} ne sont pas appliqués.`, apply: true, then });
+    // (one just created may not be in the snapshot yet: its name is the form's)
+    if (savedId && dirty) {
+      setAsk({ title: `Les changements de ${saved?.name ?? saved0?.name} ne sont pas appliqués.`, apply: true, then });
       return true;
     }
     if (bastion && bastionForm.current?.dirty) {
@@ -316,7 +314,7 @@ export function ConnectionsSection({
   const startNew = (folder: string | null) => leave(() => show({ at: "type", folder }));
   const startOf = (kind: RemoteKind) => {
     const folder = page.at === "type" ? page.folder : null;
-    show({ at: "connection", id: null });
+    show({ at: "connection", id: null, folder });
     setDraft(folder === null ? blank(kind) : { ...blank(kind), group: folder });
   };
   const openConnection = (id: string) => leave(() => show({ at: "connection", id }));
@@ -417,6 +415,7 @@ export function ConnectionsSection({
       setRefusals(answer.refusals);
       return;
     }
+    setRefusals([]); // (those of an earlier try)
     if (answer.id) {
       // created: its form, « Ouvrir dans le volet » active again (design-ux, 6)
       setFresh(answer.id);
@@ -542,35 +541,32 @@ export function ConnectionsSection({
 
   return (
     <div ref={rootRef} className="hold-conn" onKeyDown={onRootKey}>
-      {page.at === "list" ? (
-        <div key="list" ref={listRef} className="hold-conn-scroll" data-list>
-          {page.tab === "connections" ? (
-            <ConnectionList
-              connections={connections}
-              filter={filter}
-              folded={folded}
-              locked={locked}
-              tabs={tabs("connections")}
-              panel={panel}
-              onFilter={(text) => {
-                land.current = null;
-                setFilter(text);
-              }}
-              onFold={(path) => {
-                land.current = null;
-                toggleFolder(path);
-              }}
-              onOpen={openConnection}
-              onNew={startNew}
-            />
-          ) : (
-            <>
-              <ListHead tabs={tabs("bastions")} />
-              <div role="tabpanel" id={panel} aria-labelledby={`${panel}-bastions`}>
-                <BastionsSection bastions={connections.bastions} locked={locked} onSelect={openBastion} onAdd={() => setAdding("section")} />
-              </div>
-            </>
-          )}
+      {page.at === "list" && page.tab === "connections" ? (
+        <ConnectionList
+          key="connections"
+          connections={connections}
+          filter={filter}
+          folds={folds}
+          locked={locked}
+          scroller={listRef}
+          tabs={tabs("connections")}
+          panel={panel}
+          onFilter={(text) => {
+            land.current = null;
+            setFilter(text);
+          }}
+          onOpen={openConnection}
+          onNew={startNew}
+          onLand={(row) => {
+            land.current = row && { what: row.id, on: row.on };
+          }}
+        />
+      ) : page.at === "list" ? (
+        <div key="bastions" ref={listRef} className="hold-conn-scroll" data-list>
+          <ListHead tabs={tabs("bastions")} />
+          <div role="tabpanel" id={panel} aria-labelledby={`${panel}-bastions`}>
+            <BastionsSection bastions={connections.bastions} locked={locked} onSelect={openBastion} onAdd={() => setAdding("section")} />
+          </div>
         </div>
       ) : (
         <div key={formSeq} ref={pageRef} role="group" aria-label={pageName} tabIndex={-1} className="hold-conn-page">

@@ -38,3 +38,26 @@ export function blocksOf<C extends { group: string | null }>(list: readonly C[],
   }
   return blocks;
 }
+
+/**
+ * The rank of a connection dropped in a folder, among all its connections: those a filter hides count too.
+ * @param list - The connections, without the one dropped.
+ * @param folder - The folder (`null`: those without one).
+ * @param before - The connection it is dropped on; `null`: at the end.
+ * @returns The rank.
+ */
+export function dropIndex<C extends { id: string; group: string | null }>(list: readonly C[], folder: string | null, before: string | null): number {
+  const rows = list.filter((c) => c.group === folder);
+  const at = rows.findIndex((c) => c.id === before);
+  return at < 0 ? rows.length : at;
+}
+
+/** Whether the folder `path` can go into `into` (`null`: the root): not itself, nor one it holds, nor where it is. */
+export const canDrop = (path: string, into: string | null): boolean => into !== parentOf(path) && (into === null || !isWithin(into, path));
+
+/** `path` once the folder `from` is `to` (`null`: the root): itself when it is not inside `from`. */
+export function rebased(path: string, from: string, to: string | null): string {
+  if (!isWithin(path, from)) return path;
+  const inside = path.slice(from.length);
+  return to === null ? inside.slice(1) : to + inside;
+}

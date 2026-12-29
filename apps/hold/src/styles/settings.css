@@ -1847,25 +1847,34 @@
 .hold-conn-filter:focus-within {
   border-color: var(--at-coral);
 }
-/* a folder's title: its path, the parents in grey, cut before its own name */
-.hold-conn-folder {
+/* a folder's heading: its path, whose parents open their menu, then its two buttons. The parents are cut before its own
+   name; a name being edited may have its refusal under it, so all is on the first line. */
+.hold-conn-folder-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   margin: 16px 0 4px;
+  padding: 3px 0;
+}
+.hold-conn-folder {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  margin: 0;
   font-size: 14px;
-  line-height: 20px;
+  line-height: 28px;
   font-weight: 500;
 }
-.hold-settings .hold-conn-folder button {
+.hold-settings .hold-conn-folder-line button {
+  flex: none;
   display: flex;
   align-items: center;
-  max-width: 100%;
-  height: 34px;
-  padding-right: 6px;
+  height: 28px;
   border-radius: 7px;
-  white-space: pre;
 }
-.hold-conn-folder svg {
+.hold-conn-folder-line svg {
   flex: none;
-  margin-right: 6px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -1873,24 +1882,119 @@
   stroke-linejoin: round;
   color: var(--at-ink2);
 }
-.hold-conn-folder svg:first-child {
-  margin: 0 9px 0 3px;
+.hold-conn-folder > svg {
+  margin: 6px 4px 0 0;
+}
+.hold-settings .hold-conn-folder .hold-conn-fold {
+  width: 22px;
+  padding-left: 3px;
+}
+.hold-conn-fold svg {
   stroke-width: 1.4;
   transition: transform 120ms;
 }
-.hold-conn-folder [aria-expanded="false"] svg:first-child {
+.hold-conn-fold[data-folded] svg {
   transform: rotate(-90deg);
 }
-.hold-conn-folder-up,
+.hold-settings .hold-conn-folder .hold-conn-seg {
+  flex: 0 1000 auto;
+  display: block;
+  min-width: 16px;
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-conn-seg:not(:disabled):hover,
+.hold-settings .hold-conn-seg[aria-expanded="true"],
+.hold-settings .hold-conn-act:hover,
+.hold-settings .hold-conn-act[aria-expanded="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+.hold-conn-slash {
+  white-space: pre;
+  flex: none;
+  font-weight: 400;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-conn-folder .hold-conn-own {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 4px;
+}
 .hold-conn-folder-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.hold-conn-folder-up {
-  flex: 0 1000 auto;
-  font-weight: 400;
+.hold-conn-rename {
+  flex: 0 1000000 280px; /* (it gives its place before the parents) */
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 4px;
+}
+.hold-conn-rename > .hold-set-input {
+  flex: none;
+  width: 100%;
+  height: 28px;
+}
+/* « Sous-dossier » shows under the mouse or with the keyboard in its heading, always where there is no mouse */
+.hold-settings .hold-conn-act {
+  gap: 6px;
+  padding: 0 6px;
+  font-size: 13px;
   color: var(--at-ink2);
+}
+@media (hover: hover) {
+  .hold-conn-folder-line:not(:hover, :focus-within) > .hold-conn-sub {
+    opacity: 0;
+  }
+}
+/* its menu: where the button or the right click was, kept in the window by the view */
+.hold-menu.hold-conn-menu {
+  position: fixed;
+  z-index: 20;
+  width: max-content;
+  min-width: 230px;
+  max-width: min(360px, calc(100vw - 8px));
+  max-height: min(330px, calc(100vh - 8px));
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+.hold-conn-menu > .hold-menu-item {
+  flex: none;
+}
+.hold-conn-menu > .hold-menu-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-conn-menu svg {
+  color: var(--at-ink2);
+  stroke-linejoin: round;
+}
+/* what takes the row or the folder dragged over it: a line above a row, which comes after it (as Favoris); the block, the
+   parent or, elsewhere, the whole list in a frame */
+.hold-conn-scroll [data-over]:not(.hold-conn-row) {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 2px;
+}
+.hold-conn-blocks > section[data-over] {
+  border-radius: 12px;
+}
+.hold-settings .hold-conn-row[data-over] {
+  box-shadow: inset 0 2px var(--at-coral);
+}
+.hold-conn-scroll[data-over] {
+  outline: 2px solid var(--at-coral);
+  outline-offset: -6px;
 }
 .hold-conn-folder-count {
   margin-left: 6px;
@@ -2048,6 +2152,7 @@
   max-width: 900px;
 }
 .hold-conn-scroll[data-list] > [role="tabpanel"] {
+  flex: 1 0 auto; /* (to the bottom: a connection dropped there leaves its folder) */
   margin-top: -14px; /* (the blocks bring their own space) */
 }
 /* (the way back: as wide as its words, on the page's left edge) */

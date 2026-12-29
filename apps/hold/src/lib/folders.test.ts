@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { blocksOf, folderName, isWithin, parentOf, shownPath } from "./folders";
+import { blocksOf, canDrop, dropIndex, folderName, isWithin, parentOf, rebased, shownPath } from "./folders";
 
 const at = (id: string, group: string | null) => ({ id, group });
 
@@ -37,4 +37,31 @@ test("a name that only starts alike is not inside", () => {
   expect(isWithin("Travail2/x", "Travail")).toBe(false);
   expect(isWithin("Travail/x", "Travail")).toBe(true);
   expect(isWithin("Travail", "Travail")).toBe(true);
+});
+
+test("the rank of a connection dropped before another counts its whole folder; without one, the end", () => {
+  const list = [at("a", "Prod"), at("x", null), at("b", "Prod"), at("c", "Prod")];
+  expect(dropIndex(list, "Prod", "c")).toBe(2);
+  expect(dropIndex(list, "Prod", "a")).toBe(0);
+  expect(dropIndex(list, "Prod", null)).toBe(3);
+  expect(dropIndex(list, null, null)).toBe(1);
+  expect(dropIndex(list, "Vide", null)).toBe(0);
+  // (one that is not there any more: the end)
+  expect(dropIndex(list, "Prod", "x")).toBe(3);
+});
+
+test("a folder goes neither in itself, nor in one it holds, nor where it is", () => {
+  expect(canDrop("Travail/Prod", "Travail/Prod")).toBe(false);
+  expect(canDrop("Travail/Prod", "Travail/Prod/Web")).toBe(false);
+  expect(canDrop("Travail/Prod", "Travail")).toBe(false);
+  expect(canDrop("Travail", null)).toBe(false);
+  expect(canDrop("Travail/Prod", null)).toBe(true);
+  expect(canDrop("Travail/Prod", "Travail/Production")).toBe(true);
+});
+
+test("a path follows the folder it is in", () => {
+  expect(rebased("Travail/Prod/Web", "Travail/Prod", "Live")).toBe("Live/Web");
+  expect(rebased("Travail/Prod", "Travail/Prod", "Live")).toBe("Live");
+  expect(rebased("Travail/Production", "Travail/Prod", "Live")).toBe("Travail/Production");
+  expect(rebased("Travail/Prod", "Travail", null)).toBe("Prod");
 });

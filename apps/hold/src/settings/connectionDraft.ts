@@ -345,12 +345,14 @@ export function blank(of: RemoteKind): Draft {
  * Whether a field of a new connection was filled (the questions « Abandonner … ? » are asked only then).
  * @param d - The form.
  * @param password - The password typed.
+ * @param folder - The folder it was started in: not typed.
  * @returns A field holds something.
  */
-export function filled(d: Draft, password: string): boolean {
+export function filled(d: Draft, password: string, folder: string | null): boolean {
   return (
     password !== "" ||
-    ["name", "share", "address", "key", "user", "host", "letter", "group", "endpoint", "region", "profile", "accessKeyId"].some(
+    (d.group || null) !== folder ||
+    ["name", "share", "address", "key", "user", "host", "letter", "endpoint", "region", "profile", "accessKeyId"].some(
       (k) => typeof d[k] === "string" && d[k] !== "",
     )
   );

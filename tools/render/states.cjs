@@ -2051,8 +2051,19 @@ LOT6["reglages-connexions"] = (s) => {
   ];
   s.connections.bastions[0].usedBy = ["c1", "c2", "c9", "c10", "c11"];
   s.connectionForms.c2.group = "Travail/Serveurs";
+  s.folderRefusal = "Un dossier porte déjà ce nom.";
 };
-const connexionsScenes = { liste: { steps: [] }, fin: { scrollEnd: ".hold-conn-scroll" }, page: { steps: [['[data-id="c2"]']] } };
+const folderMenu = ['[aria-label="Autres actions sur Travail / Documents / Production"]'];
+const folderName = [folderMenu, ['[role="menuitem"] >> text="Renommer"']];
+const connexionsScenes = {
+  liste: { steps: [] },
+  fin: { scrollEnd: ".hold-conn-scroll" },
+  page: { steps: [['[data-id="c2"]']] },
+  menu: { steps: [folderMenu] },
+  deplacer: { steps: [folderMenu, ['[role="menuitem"] >> text="Déplacer vers…"']] },
+  nom: { steps: folderName },
+  refus: { steps: [...folderName, ['[aria-label="Nom du dossier"]', "recette"], ['[aria-label="Nom du dossier"]', { press: "Enter" }]] },
+};
 for (const [name, settingsAct] of Object.entries(connexionsScenes))
   for (const size of [
     [1280, 800],

@@ -463,14 +463,14 @@ test("the filter reads the folder's path and the bastion; empty blocks go, folde
     [{ id: "b1", name: "Bastion prod", address: "alice@bastion.exemple.fr", auth: "agent", usedBy: ["d"] }],
   );
   await shown({ view });
-  const folders = () => [...document.querySelectorAll<HTMLElement>(".hold-conn-folder [aria-expanded]")];
+  const folders = () => [...document.querySelectorAll<HTMLElement>(".hold-conn-own")];
   fireEvent.click(screen.getByText("Prod"));
   expect(rows()).toEqual(["racine", "nas", "labo"]);
   fireEvent.change(filterField(), { target: { value: "PROD" } });
   expect(rows()).toEqual(["api", "labo"]);
-  expect(folders().map((f) => [f.textContent, f.getAttribute("aria-expanded")])).toEqual([
-    ["Travail / Prod1", "true"],
-    ["Perso1", "true"],
+  expect(folders().map((f) => [f.getAttribute("aria-label"), f.textContent, f.getAttribute("aria-expanded")])).toEqual([
+    ["Travail / Prod", "Prod1", "true"],
+    ["Perso", "Perso1", "true"],
   ]);
   // the path as it is written too; nothing found is said
   fireEvent.change(filterField(), { target: { value: "travail / prod" } });
