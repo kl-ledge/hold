@@ -28,7 +28,7 @@ After an update, Hold shows one short clip for each new feature. A feature a per
 
    This writes the clip `<id>.webm`, its still picture `<id>.webp`, and its length, `seconds`, in `notes.json`.
 
-- A clip is 864 × 540, 45 s and 3 MiB at most, with no sound, as short as it can be.
+- A clip is in VP8, 864 × 540, 45 s and 3 MiB at most, with no sound, as short as it can be. Not VP9: some graphics cards fail to decode it, and the page then says « La vidéo ne se lit pas ».
 - Invented data only, in every picture: see « Anonymize everything » in [AGENTS.md](AGENTS.md).
 - Captions are French, in the « vous » form.
 - Three version folders at most: when you add a fourth, remove the oldest.

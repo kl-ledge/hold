@@ -1,6 +1,6 @@
 // What a release's folder of « Quoi de neuf » must hold (apps/hold/whats-new/<x.y.z>): its notes, and
 // for each new thing its clip and its still picture. Used by the tests and by `pnpm release-version`.
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { compareVersions, parseVersion } from "../version/version.mjs";
 
@@ -13,6 +13,17 @@ const MAX_VERSIONS = 3;
 
 const isVersion = (name) => parseVersion(name)?.pre.length === 0;
 const written = (text) => typeof text === "string" && text.trim() !== "";
+
+/** The start of a file, where a WebM names its codec. */
+function headOf(file) {
+  const fd = openSync(file, "r");
+  try {
+    const head = Buffer.alloc(4096);
+    return head.toString("latin1", 0, readSync(fd, head));
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /**
  * What is wrong with a clip or its still picture.
@@ -28,6 +39,8 @@ export function fileProblem(file) {
   // (rounded up: one byte too many does not read « 3.00 MiB, over 3 MiB »)
   if (file.endsWith(".webm") && stat.size > MAX_BYTES)
     return `weighs ${(Math.ceil((stat.size / 1024 / 1024) * 100) / 100).toFixed(2)} MiB, over 3 MiB`;
+  // (VP9 is decoded by the graphics card, and some fail: the clip is then missing for the person)
+  if (file.endsWith(".webm") && !headOf(file).includes("V_VP8")) return "is not in VP8: film it again with `pnpm whats-new:record`";
   return null;
 }
 

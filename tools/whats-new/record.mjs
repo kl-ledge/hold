@@ -264,8 +264,25 @@ class Shot {
     // (nothing of the machine that films in the files)
     const bare = ["-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact"];
     const ffmpeg = (...args) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { stdio: "inherit" });
-    const vp9 = ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "34", "-row-mt", "1", "-pix_fmt", "yuv420p", "-an"];
-    ffmpeg("-f", "concat", "-safe", "0", "-i", join(this.dir, "list.txt"), "-vf", `fps=30,${crop}`, "-t", length, ...vp9, ...bare, `${to}.webm`);
+    // (VP8, which WebView2 decodes by itself: some graphics cards fail on VP9, and the page then has no clip)
+    const vp8 = ["-c:v", "libvpx", "-b:v", "1200k", "-crf", "12", "-quality", "good", "-cpu-used", "1", "-auto-alt-ref", "1", "-lag-in-frames", "16"];
+    const plain = ["-pix_fmt", "yuv420p", "-an"];
+    ffmpeg(
+      "-f",
+      "concat",
+      "-safe",
+      "0",
+      "-i",
+      join(this.dir, "list.txt"),
+      "-vf",
+      `fps=30,${crop}`,
+      "-t",
+      length,
+      ...vp8,
+      ...plain,
+      ...bare,
+      `${to}.webm`,
+    );
     const still = `crop=${FRAME.w}:${FRAME.h}:${picture.x}:${picture.y}`;
     ffmpeg("-i", picture.file, "-vf", still, "-frames:v", "1", "-c:v", "libwebp", "-quality", "90", ...bare, `${to}.webp`);
     // images per 2 s of the story: where the page was slow to draw

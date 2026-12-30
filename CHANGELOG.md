@@ -8,6 +8,16 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 - dragging files out of a folder that changes at that very moment (a download, a copy) could do nothing: they leave now
 
+## 0.14.1 - 2026-12-29
+
+The clips of « Quoi de neuf » play on more graphics cards. If you closed the page in 0.14.0, « Revoir » in Paramètres › À propos opens it again.
+
+Tried: the four clips play to their end in Edge, on a graphics card that fails on the former ones. Not tried by hand in Hold's window on that card.
+
+### Fixes
+
+- « Quoi de neuf »: the clips play on graphics cards that fail on their former format (VP9), where the page said « La vidéo ne se lit pas ». They are in VP8 now
+
 ## 0.14.0 - 2026-12-29
 
 After an update, Hold shows what is new in short clips. Ctrl B shows the files of a folder and of all its subfolders in one list. The settings are laid out anew, connections are kept in nested folders, S3 and FTP connections can go through an SSH bastion, FTP through the PC's proxy too, and agents compare folders and synchronise them with your yes, find duplicates, test archives and use the colour tags.
