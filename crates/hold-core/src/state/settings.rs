@@ -117,6 +117,9 @@ pub enum SettingChange {
     /// A section's title folded in the bar (`sidebar.sections[].folded`): kept, but no « last
     /// change ».
     SidebarSectionFolded(SectionSwitch),
+    /// A folder of the connections folded in the bar (`connectionGroupsFolded`): kept, but no
+    /// « last change ».
+    SidebarConnectionsFolded(ConnectionsFold),
     /// The section « Bastions » of Paramètres folded (`bastionsFolded`): kept, but no « last
     /// change ».
     BastionsFolded(bool),
@@ -193,6 +196,15 @@ pub struct SectionSwitch {
     /// Which.
     pub id: SectionId,
     /// Checked, or folded.
+    pub on: bool,
+}
+
+/// A folder of the connections, folded in the sidebar (`on`) or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectionsFold {
+    /// Its path (`Travail/Serveurs`).
+    pub path: String,
+    /// Folded.
     pub on: bool,
 }
 
@@ -834,6 +846,7 @@ impl SettingChange {
             | Self::SidebarMove(_)
             | Self::SidebarSections(_)
             | Self::SidebarOrder(_) => "sidebarSections",
+            Self::SidebarConnectionsFolded(_) => "sidebarConnectionsFolded",
             Self::BastionsFolded(_) => "bastionsFolded",
             Self::SidebarFolder(_) => "sidebarFolders",
             Self::SidebarDriveSpace(_) => "sidebarDriveSpace",
@@ -876,7 +889,10 @@ impl SettingChange {
     fn quiet(&self) -> bool {
         matches!(
             self,
-            Self::SidebarWidth(_) | Self::SidebarSectionFolded(_) | Self::BastionsFolded(_)
+            Self::SidebarWidth(_)
+                | Self::SidebarSectionFolded(_)
+                | Self::SidebarConnectionsFolded(_)
+                | Self::BastionsFolded(_)
         )
     }
 }
@@ -1082,6 +1098,7 @@ impl Core {
             | SettingChange::Key(_)
             | SettingChange::SidebarSectionShown(_)
             | SettingChange::SidebarSectionFolded(_)
+            | SettingChange::SidebarConnectionsFolded(_)
             | SettingChange::SidebarMove(_)) => other.clone(),
         }
     }
@@ -1313,6 +1330,11 @@ impl Core {
                     on: before,
                 })
             }
+            SettingChange::SidebarConnectionsFolded(ConnectionsFold { path, on }) => {
+                let before = self.book.folded().contains(&path);
+                self.book.fold(&path, on);
+                SettingChange::SidebarConnectionsFolded(ConnectionsFold { path, on: before })
+            }
             SettingChange::SidebarMove(m) => {
                 // (any move that changes the order: Connexions has its place in it, review PR 6)
                 self.take_up_connections(SectionId::Connections);
@@ -1526,6 +1548,8 @@ impl Core {
         if changed!(connections) || changed!(connection_groups) || changed!(next_connection_id) {
             touched.push("connections");
             self.book = crate::remote::Book::read(&read);
+        } else if changed!(connection_groups_folded) {
+            self.book.read_folded(&read);
         }
         if changed!(bastions) || changed!(next_bastion_id) {
             touched.push("bastions");

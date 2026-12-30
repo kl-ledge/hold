@@ -1489,6 +1489,8 @@ function isSidebar(value: unknown): boolean {
     value.folders.every((f) => isRecord(f) && FOLDER_IDS.includes(f.id as string) && typeof f.name === "string" && typeof f.path === "string") &&
     Array.isArray(value.recents) &&
     value.recents.every((r) => isRecord(r) && typeof r.name === "string" && typeof r.path === "string") &&
+    Array.isArray(value.connectionsFolded) &&
+    value.connectionsFolded.every((f) => typeof f === "string") &&
     (value.lit === null || typeof value.lit === "string")
   );
 }

@@ -201,8 +201,8 @@ export function Sidebar({
   const { settings, lit } = view;
   // the favourites' groups unfolded, by address: for the session, folded at launch (plan, decision 5)
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  // the connections' folders folded, by path: unfolded each time the bar shows, so that every connection does
-  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  // the connections' folders folded, by path: Rust keeps them, from one launch to the next
+  const closed = view.connectionsFolded;
   const [menu, setMenu] = useState<Menu | null>(null);
   // the width while the edge is dragged; Rust has it once let go
   const [dragged, setDragged] = useState<number | null>(null);
@@ -344,12 +344,12 @@ export function Sidebar({
         ...list.filter((c) => c.group === null).map((c) => connection(c, 0)),
         ...connections.groups.flatMap((folder) => {
           const inside = shownIn(folder);
-          if (inside.length === 0 || [...closed].some((f) => f !== folder && isWithin(folder, f))) return [];
+          if (inside.length === 0 || closed.some((f) => f !== folder && isWithin(folder, f))) return [];
           const depth = folder.split("/").length - 1;
-          const unfolded = !closed.has(folder);
+          const unfolded = !closed.includes(folder);
           // (folded, it stands for the connection lit in it, as a favourites' group does)
           const stands = !unfolded && inside.some((c) => lit === `connection:${c.id}`);
-          const fold = () => setClosed((now) => toggled(now, folder));
+          const fold = () => apply({ key: "sidebarConnectionsFolded", value: { path: folder, on: unfolded } });
           return [
             groupRow(`connections:${folder}`, folderName(folder), shownPath(folder), unfolded, stands, depth, fold),
             ...(unfolded ? inside.filter((c) => c.group === folder).map((c) => connection(c, depth + 1)) : []),

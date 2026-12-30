@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import type { DriveView, FavoriteView, SidebarSection, SidebarView } from "../lib/snapshot";
+import type { DriveView, FavoriteView, SettingChange, SidebarSection, SidebarView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -58,6 +59,18 @@ const filled = (more: Partial<SidebarView> = {}, settings: Partial<SidebarView["
 
 const props = { favorites: FAVORITES, drives: DRIVES, tab: 2, other: null, onHide: () => {}, onSettings: () => {} };
 const sent = (command: string) => invoke.mock.calls.filter(([c]) => c === command).map(([, args]) => args);
+/** The bar as Hold's window has it: a connections' folder folded comes back in the snapshot. */
+function Kept({ view, ...more }: Parameters<typeof Sidebar>[0]) {
+  const [connectionsFolded, setFolded] = useState(view.connectionsFolded);
+  invoke.mockImplementation((command: string, args: { change: SettingChange }) => {
+    if (command === "settings_apply" && args.change.key === "sidebarConnectionsFolded") {
+      const { path, on } = args.change.value;
+      setFolded((now) => (on ? [...now, path] : now.filter((f) => f !== path)));
+    }
+    return Promise.resolve();
+  });
+  return <Sidebar view={{ ...view, connectionsFolded }} {...more} />;
+}
 const names = (el: HTMLElement) => [...el.querySelectorAll(".hold-side-row .hold-side-name")].map((n) => n.textContent);
 
 beforeEach(() => invoke.mockReset().mockResolvedValue(undefined));
@@ -486,7 +499,7 @@ test("Connexions: those without a group first, then each group under a row that 
     bastionTrial: null,
   };
   const { container, getByRole } = render(
-    <Sidebar
+    <Kept
       {...props}
       view={filled({ lit: "connection:c3" }, { sections: [section("connections")] })}
       connections={connections}
@@ -533,7 +546,7 @@ test("Connexions: folders nest, a folder's own connections before its subfolders
     bastionTrial: null,
   };
   const { container, getByRole } = render(
-    <Sidebar
+    <Kept
       {...props}
       view={filled({ lit: "connection:c2" }, { sections: [section("connections")] })}
       connections={connections}
@@ -561,4 +574,21 @@ test("Connexions: folders nest, a folder's own connections before its subfolders
   fireEvent.click(work);
   fireEvent.click(work);
   expect(names(part)).toEqual(["Travail", "depot", "Prod", "Perso", "Maison", "nas"]);
+  // each click is kept by Rust, under the folder's path
+  expect(sent("settings_apply").slice(0, 3)).toEqual([
+    { change: { key: "sidebarConnectionsFolded", value: { path: "Travail", on: true } } },
+    { change: { key: "sidebarConnectionsFolded", value: { path: "Travail", on: false } } },
+    { change: { key: "sidebarConnectionsFolded", value: { path: "Travail/Prod", on: true } } },
+  ]);
+  cleanup();
+  // the bar shown again, or the next launch: as they were left
+  const again = render(
+    <Sidebar
+      {...props}
+      view={filled({ connectionsFolded: ["Travail/Prod", "Perso"] }, { sections: [section("connections")] })}
+      connections={connections}
+      offeredKinds={["sftp"]}
+    />,
+  );
+  expect(names(again.container.querySelector<HTMLElement>('section[aria-label="Connexions"]')!)).toEqual(["Travail", "depot", "Prod", "Perso"]);
 });

@@ -80,7 +80,7 @@ Les sous-dossiers s'enregistrent en **chemins** dans les clés d'aujourd'hui (`g
 ### Ailleurs dans Hold
 
 - **Fenêtre des lecteurs** (Alt F1, Alt F2) : le titre d'un groupe est son chemin, « Travail / Serveurs ». Les chiffres 1 à 9 suivent l'ordre affiché.
-- **Barre latérale** : les dossiers s'imbriquent et se replient, 18 px par niveau. Un dossier replié s'allume pour la connexion ouverte qu'il contient, même plus bas. Un dossier sans connexion à montrer n'a pas de ligne.
+- **Barre latérale** : les dossiers s'imbriquent et se replient, 18 px par niveau. Un dossier replié s'allume pour la connexion ouverte qu'il contient, même plus bas. Un dossier sans connexion à montrer n'a pas de ligne. Hold se souvient des dossiers repliés (`connectionGroupsFolded`, leurs chemins) : le repli suit un dossier renommé ou déplacé, et part avec un dossier supprimé.
 
 ## La page d'une connexion
 

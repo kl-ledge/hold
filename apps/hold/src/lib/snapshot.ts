@@ -1577,6 +1577,8 @@ export interface SidebarView {
   folders: SidebarFolderRow[];
   /** The recent folders, the most recent first, as many as `settings.recents`: the folders a tab arrived in, not those opened at launch. */
   recents: SidebarRecentRow[];
+  /** The folders of the connections folded in the bar, by their paths; kept from one launch to the next. */
+  connectionsFolded: string[];
   /** The row lit: `favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`; the first whose folder is the active pane's, in the order of the sections shown and unfolded, else its drive; `null` when no row of it is shown. A favourite inside a group the view keeps folded lights the group's title (the front's business). */
   lit: string | null;
 }
@@ -1589,7 +1591,7 @@ export type SectionMoveTo = "up" | "down" | { before: SectionId } | { after: Sec
  * What `settings_apply` takes for the sidebar, as a `SettingChange` does (`{ key, value }`).
  * Part of `SettingChange`; only Paramètres sends them, so `last.change` is one of these (or
  * `{ key: "reset", value: "sidebar" }`) only once it does. Ctrl Maj B is no last change, as Ctrl H is not.
- * `sidebarWidth` and a fold (`sidebarSectionFolded`) are kept without a last change, and Annuler skips them.
+ * `sidebarWidth` and a fold (`sidebarSectionFolded`, `sidebarConnectionsFolded`) are kept without a last change, and Annuler skips them.
  * Undone, a change says the value put back (a box: `on` as it was), and a move says the move.
  */
 export type SidebarChange =
@@ -1599,6 +1601,8 @@ export type SidebarChange =
   | { key: "sidebarWidth"; value: number }
   | { key: "sidebarSectionShown"; value: { id: SectionId; on: boolean } }
   | { key: "sidebarSectionFolded"; value: { id: SectionId; on: boolean } }
+  /** A folder of the connections folded in the bar, by its path. */
+  | { key: "sidebarConnectionsFolded"; value: { path: string; on: boolean } }
   /** One change, which Annuler undoes at once. A move that leaves the order as it is changes nothing. */
   | { key: "sidebarMove"; value: { id: SectionId; to: SectionMoveTo } }
   | { key: "sidebarFolder"; value: { id: FolderId; on: boolean } }
