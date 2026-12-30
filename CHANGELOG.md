@@ -2,7 +2,11 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.14.2 - 2026-12-30
+
+Dragging files out of Hold works even when their folder changes at that very moment.
+
+Tried: 447 drags to the Desktop on eight Windows machines, each just after a change in the folder: all of them left, where about 1 in 17 did nothing before. Not tried by hand in Hold's window.
 
 ### Fixes
 
