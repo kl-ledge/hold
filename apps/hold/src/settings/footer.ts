@@ -85,6 +85,7 @@ export function changeText(last: LastChange, ctx: FactContext, detail: ChangeDet
     case "sidebarWidth":
     case "sidebarSectionFolded":
     case "sidebarConnectionsFolded":
+    case "sidebarFavoritesFolded":
     case "bastionsFolded":
       return "";
     default: {

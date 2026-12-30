@@ -324,6 +324,8 @@ pub struct FavoriteView {
     pub panes: Vec<usize>,
     /// Its submenu; `None` without one.
     pub items: Option<Vec<FavoriteView>>,
+    /// A group unfolded in the sidebar; kept from one launch to the next.
+    pub unfolded: bool,
 }
 
 /// The function key bar's actions, left to right (the spec's « Libellés »).
@@ -925,6 +927,7 @@ impl Core {
                         .items
                         .as_ref()
                         .map(|items| self.favorite_views(items, &[])),
+                    unfolded: f.unfolded,
                 }
             })
             .collect()

@@ -332,6 +332,7 @@ function favorites(folders) {
     tip: path,
     panes: folders.flatMap((f, n) => (f === path ? [n] : [])),
     items: null,
+    unfolded: false,
   });
   const group = (name, items, a) => {
     const acc = accel(
@@ -346,6 +347,7 @@ function favorites(folders) {
       tip: `${name} : ${items.length} favoris`,
       panes: [],
       items: items.map(([n, p], k) => fav(n, p, acc[k])),
+      unfolded: false,
     };
   };
   const top = [
@@ -3203,6 +3205,7 @@ const barFav = (name, path, items = null) => ({
   tip: path ?? `${name} : ${items.length} favoris`,
   panes: [],
   items,
+  unfolded: false,
 });
 /** A drive of the bar: the mockup's room and use. */
 const barDrive = (root, name, room, total, used, kind = "disk") => ({

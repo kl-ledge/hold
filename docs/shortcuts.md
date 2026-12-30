@@ -295,7 +295,7 @@ Les touches se changent dans Paramètres › Raccourcis clavier (`Ctrl ,`). Elle
 
 ## Écrire ses favoris dans `settings.json`
 
-Le menu des favoris (`Ctrl D`, l’étoile de la ligne du chemin) ajoute et retire le dossier ouvert ; les groupes se rangent dans Paramètres › Favoris, ou à la main dans le même fichier, de la même façon que `keymap`. La clé `favorites` est une liste d’articles `{ "name", "path"?, "items"? }` : un favori a un chemin, un groupe a des articles (un sous-menu), une ligne peut avoir les deux ; les groupes s’emboîtent sur autant de niveaux qu’on veut.
+Le menu des favoris (`Ctrl D`, l’étoile de la ligne du chemin) ajoute et retire le dossier ouvert ; les groupes se rangent dans Paramètres › Favoris, ou à la main dans le même fichier, de la même façon que `keymap`. La clé `favorites` est une liste d’articles `{ "name", "path"?, "items"? }` : un favori a un chemin, un groupe a des articles (un sous-menu), une ligne peut avoir les deux ; les groupes s’emboîtent sur autant de niveaux qu’on veut. Hold ajoute `"unfolded": true` à un groupe laissé déplié dans la barre latérale.
 
 ```json
 {

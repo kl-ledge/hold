@@ -980,3 +980,60 @@ fn a_colour_alone_reaches_the_view() {
         Some("colorRules")
     );
 }
+
+#[test]
+fn a_group_unfolded_in_the_bar_is_still_unfolded_at_the_next_launch() {
+    // (an entry Hold cannot read takes no row of the bar)
+    let mut core = favorites(json!([
+        "texte",
+        {"name": "Projets", "icon": "mine", "items": [
+            {"name": "Clients", "items": [{"name": "Acme", "path": "E:\\Acme"}]},
+            {"name": "hold", "path": "D:\\Projets\\hold"}
+        ]},
+        {"name": "Photos", "items": []}
+    ]));
+    let fold = |core: &mut Core, at: &[usize], on| {
+        let at = at.to_vec();
+        core.apply_setting(SettingChange::SidebarFavoritesFolded(FavoritesFold {
+            at,
+            on,
+        }));
+    };
+    let unfolded = |core: &Core| {
+        let rows = core.snapshot().favorites;
+        let inner = rows[0].items.as_ref().unwrap()[0].unfolded;
+        (rows[0].unfolded, inner, rows[1].unfolded)
+    };
+    assert_eq!(unfolded(&core), (false, false, false), "folded until then");
+    fold(&mut core, &[0], false);
+    fold(&mut core, &[0, 0], false);
+    // (a favourite, and rows that are not there)
+    let before = core.settings().favorites;
+    fold(&mut core, &[0, 1], false);
+    fold(&mut core, &[7], false);
+    fold(&mut core, &[], false);
+    assert_eq!(core.settings().favorites, before);
+    assert_eq!(before[1]["icon"], "mine");
+    assert!(core.settings_view().last.is_none(), "said nowhere");
+
+    let mut next = favorites(core.settings().favorites);
+    assert_eq!(unfolded(&next), (true, true, false));
+
+    // it goes with its group, renamed or moved
+    next.favorite_edit(FavoriteEdit::Rename {
+        at: vec![1],
+        name: "Travail".into(),
+    });
+    next.favorite_edit(FavoriteEdit::Move {
+        at: vec![2],
+        to: vec![],
+        index: 0,
+    });
+    let rows = next.snapshot().favorites;
+    assert_eq!((rows[0].name.as_str(), rows[0].unfolded), ("Photos", false));
+    assert_eq!((rows[1].name.as_str(), rows[1].unfolded), ("Travail", true));
+
+    fold(&mut next, &[1], true);
+    let saved = next.settings().favorites;
+    assert!(saved[2].get("unfolded").is_none(), "{saved}");
+}

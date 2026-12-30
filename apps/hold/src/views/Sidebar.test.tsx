@@ -18,6 +18,7 @@ const fav = (name: string, path: string | null, items: FavoriteView[] | null = n
   tip: path ?? `${name} : ${items?.length ?? 0} favoris`,
   panes: [],
   items,
+  unfolded: false,
 });
 /** The mockup's favourites: berth, Factures 2026, Photos › (Clé USB, Images), Médias du partage. */
 const FAVORITES: FavoriteView[] = [
@@ -59,17 +60,25 @@ const filled = (more: Partial<SidebarView> = {}, settings: Partial<SidebarView["
 
 const props = { favorites: FAVORITES, drives: DRIVES, tab: 2, other: null, onHide: () => {}, onSettings: () => {} };
 const sent = (command: string) => invoke.mock.calls.filter(([c]) => c === command).map(([, args]) => args);
-/** The bar as Hold's window has it: a connections' folder folded comes back in the snapshot. */
-function Kept({ view, ...more }: Parameters<typeof Sidebar>[0]) {
+/** `rows` with the group at `at` folded (`on`) or not, as Rust gives them back. */
+const foldedAt = (rows: FavoriteView[], [first, ...inner]: number[], on: boolean): FavoriteView[] =>
+  rows.map((r, i) => (i !== first ? r : inner.length ? { ...r, items: foldedAt(r.items!, inner, on) } : { ...r, unfolded: !on }));
+/** The bar as Hold's window has it: a group or a connections' folder folded comes back in the snapshot. */
+function Kept({ view, favorites: given, ...more }: Parameters<typeof Sidebar>[0]) {
   const [connectionsFolded, setFolded] = useState(view.connectionsFolded);
+  const [favorites, setFavorites] = useState([...given]);
   invoke.mockImplementation((command: string, args: { change: SettingChange }) => {
     if (command === "settings_apply" && args.change.key === "sidebarConnectionsFolded") {
       const { path, on } = args.change.value;
       setFolded((now) => (on ? [...now, path] : now.filter((f) => f !== path)));
     }
+    if (command === "settings_apply" && args.change.key === "sidebarFavoritesFolded") {
+      const { at, on } = args.change.value;
+      setFavorites((now) => foldedAt(now, at, on));
+    }
     return Promise.resolve();
   });
-  return <Sidebar view={{ ...view, connectionsFolded }} {...more} />;
+  return <Sidebar view={{ ...view, connectionsFolded }} favorites={favorites} {...more} />;
 }
 const names = (el: HTMLElement) => [...el.querySelectorAll(".hold-side-row .hold-side-name")].map((n) => n.textContent);
 
@@ -82,7 +91,7 @@ test("the sections shown, in the settings' order, under their titles; Récents u
   expect([...bar.querySelectorAll("section")].map((s) => s.getAttribute("aria-label"))).toEqual(["Favoris", "Dossiers", "Lecteurs"]);
   expect(queryByRole("region", { name: "Récents" })).toBeNull();
   expect(names(within(bar).getByRole("region", { name: "Dossiers" }))).toEqual(["Bureau", "Documents", "Téléchargements"]);
-  // a group folded at launch
+  // a group folded until it is unfolded
   expect(names(within(bar).getByRole("region", { name: "Favoris" }))).toEqual(["berth", "Factures 2026", "Photos", "Médias du partage"]);
 });
 
@@ -149,7 +158,7 @@ test("one row lit: the snapshot's key; a drive's, a folder's, a recent's", () =>
 });
 
 test("a favourite lit in a folded group lights the group's title; unfolded, the favourite", () => {
-  const { container, getByRole } = render(<Sidebar view={filled({ lit: "favorite:2/1" })} {...props} />);
+  const { container, getByRole } = render(<Kept view={filled({ lit: "favorite:2/1" })} {...props} />);
   const lit = () => [...container.querySelectorAll(".is-current")].map((c) => c.textContent);
   expect(lit()).toEqual(["Photos"]);
   const group = getByRole("button", { name: "Photos" });
@@ -158,8 +167,20 @@ test("a favourite lit in a folded group lights the group's title; unfolded, the 
   expect(group.getAttribute("aria-expanded")).toBe("true");
   expect(names(getByRole("region", { name: "Favoris" }))).toEqual(["berth", "Factures 2026", "Photos", "Clé USB", "Images", "Médias du partage"]);
   expect(lit()).toEqual(["Images"]);
-  // (the group only unfolds: nothing is sent)
-  expect(invoke).not.toHaveBeenCalled();
+  // (the group only unfolds, which Rust keeps: nothing opens)
+  expect(invoke.mock.calls).toEqual([["settings_apply", { change: { key: "sidebarFavoritesFolded", value: { at: [2], on: false } } }]]);
+});
+
+test("the favourites' groups show as they were left, a group in a group too; a click sends its address", () => {
+  const clients = { ...fav("Clients", null, [fav("Acme", "E:\\Acme")]), unfolded: true };
+  const work = { ...fav("Travail", null, [fav("hold", "D:\\hold"), clients]), unfolded: true };
+  const { getByRole } = render(<Kept view={filled({ lit: null })} {...props} favorites={[...FAVORITES, work]} />);
+  const part = getByRole("region", { name: "Favoris" });
+  const above = ["berth", "Factures 2026", "Photos", "Médias du partage"];
+  expect(names(part)).toEqual([...above, "Travail", "hold", "Clients", "Acme"]);
+  fireEvent.click(getByRole("button", { name: "Clients" }));
+  expect(names(part)).toEqual([...above, "Travail", "hold", "Clients"]);
+  expect(sent("settings_apply")).toEqual([{ change: { key: "sidebarFavoritesFolded", value: { at: [4, 1], on: true } } }]);
 });
 
 test("the drives: the room and the gauge, the room alone, nothing; a drive without its room has none", () => {

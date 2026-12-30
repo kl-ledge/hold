@@ -269,10 +269,10 @@ pub use sessions::{
     SessionView,
 };
 pub use settings::{
-    ConnectionsFold, DriveChoice, DriveRow, FavoriteCheckJob, FolderSwitch, HistoryCount,
-    LastChange, MoveTo, NotDefault, NoteKind, NoteTopic, SaveFailKind, SaveFailure, SearchHistory,
-    SectionMove, SectionSwitch, SettingChange, SettingsFile, SettingsNote, SettingsSection,
-    SettingsValues, SettingsView, UiScaleStep,
+    ConnectionsFold, DriveChoice, DriveRow, FavoriteCheckJob, FavoritesFold, FolderSwitch,
+    HistoryCount, LastChange, MoveTo, NotDefault, NoteKind, NoteTopic, SaveFailKind, SaveFailure,
+    SearchHistory, SectionMove, SectionSwitch, SettingChange, SettingsFile, SettingsNote,
+    SettingsSection, SettingsValues, SettingsView, UiScaleStep,
 };
 pub use shortcuts::{
     ShortcutCheckJob, ShortcutFunction, ShortcutKind, ShortcutPreview, ShortcutView,

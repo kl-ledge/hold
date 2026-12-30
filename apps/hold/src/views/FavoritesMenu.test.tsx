@@ -17,6 +17,7 @@ const fav = (name: string, path: string | null, extra: Partial<FavoriteView> = {
   tip: path ?? `${name} : ${extra.items?.length ?? 0} favoris`,
   panes: [],
   items: null,
+  unfolded: false,
   ...extra,
 });
 

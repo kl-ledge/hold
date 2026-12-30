@@ -43,7 +43,7 @@ Le lot 1 avait retiré la barre latérale (45a2416), qui ne montrait que les lec
 
 | Section | Au départ | Contenu |
 |---|---|---|
-| Favoris | cochée | L'arborescence existante ; un groupe se déplie. « + » au survol ajoute le dossier du volet actif |
+| Favoris | cochée | L'arborescence existante ; un groupe se déplie d'un clic, et Hold s'en souvient d'un lancement à l'autre (`unfolded`, écrit sur le groupe dans `favorites` : il le suit renommé ou déplacé). « + » au survol ajoute le dossier du volet actif |
 | Dossiers | cochée | Dossiers connus de Windows, à leur vrai emplacement (OneDrive compris). Cochés : Bureau, Documents, Téléchargements ; au choix : Images, Musique, Vidéos |
 | Lecteurs | cochée | Ceux de la fenêtre des lecteurs, avec l'espace libre : jauge et chiffres, chiffres, ou masqué |
 | Récents | décochée | Les 5, 10 ou 15 derniers dossiers ouverts, sans doublon |

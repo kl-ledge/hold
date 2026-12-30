@@ -453,7 +453,8 @@ function isFavorite(value: unknown): value is FavoriteView {
     typeof value.tip === "string" &&
     Array.isArray(value.panes) &&
     value.panes.every(isCount) &&
-    (value.items === null || (Array.isArray(value.items) && value.items.every(isFavorite)))
+    (value.items === null || (Array.isArray(value.items) && value.items.every(isFavorite))) &&
+    typeof value.unfolded === "boolean"
   );
 }
 

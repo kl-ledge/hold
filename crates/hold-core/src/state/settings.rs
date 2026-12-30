@@ -120,6 +120,9 @@ pub enum SettingChange {
     /// A folder of the connections folded in the bar (`connectionGroupsFolded`): kept, but no
     /// « last change ».
     SidebarConnectionsFolded(ConnectionsFold),
+    /// A group of the favourites folded in the bar (its `unfolded` in `favorites`): kept, but no
+    /// « last change ».
+    SidebarFavoritesFolded(FavoritesFold),
     /// The section « Bastions » of Paramètres folded (`bastionsFolded`): kept, but no « last
     /// change ».
     BastionsFolded(bool),
@@ -204,6 +207,15 @@ pub struct SectionSwitch {
 pub struct ConnectionsFold {
     /// Its path (`Travail/Serveurs`).
     pub path: String,
+    /// Folded.
+    pub on: bool,
+}
+
+/// A group of the favourites, folded in the sidebar (`on`) or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FavoritesFold {
+    /// Where it is in `Snapshot.favorites`, from the first level down.
+    pub at: Vec<usize>,
     /// Folded.
     pub on: bool,
 }
@@ -847,6 +859,7 @@ impl SettingChange {
             | Self::SidebarSections(_)
             | Self::SidebarOrder(_) => "sidebarSections",
             Self::SidebarConnectionsFolded(_) => "sidebarConnectionsFolded",
+            Self::SidebarFavoritesFolded(_) => "sidebarFavoritesFolded",
             Self::BastionsFolded(_) => "bastionsFolded",
             Self::SidebarFolder(_) => "sidebarFolders",
             Self::SidebarDriveSpace(_) => "sidebarDriveSpace",
@@ -892,6 +905,7 @@ impl SettingChange {
             Self::SidebarWidth(_)
                 | Self::SidebarSectionFolded(_)
                 | Self::SidebarConnectionsFolded(_)
+                | Self::SidebarFavoritesFolded(_)
                 | Self::BastionsFolded(_)
         )
     }
@@ -1099,6 +1113,7 @@ impl Core {
             | SettingChange::SidebarSectionShown(_)
             | SettingChange::SidebarSectionFolded(_)
             | SettingChange::SidebarConnectionsFolded(_)
+            | SettingChange::SidebarFavoritesFolded(_)
             | SettingChange::SidebarMove(_)) => other.clone(),
         }
     }
@@ -1334,6 +1349,10 @@ impl Core {
                 let before = self.book.folded().contains(&path);
                 self.book.fold(&path, on);
                 SettingChange::SidebarConnectionsFolded(ConnectionsFold { path, on: before })
+            }
+            SettingChange::SidebarFavoritesFolded(FavoritesFold { at, on }) => {
+                let before = favorites::fold(&mut self.favorites, &at, on).unwrap_or(on);
+                SettingChange::SidebarFavoritesFolded(FavoritesFold { at, on: before })
             }
             SettingChange::SidebarMove(m) => {
                 // (any move that changes the order: Connexions has its place in it, review PR 6)
