@@ -1591,7 +1591,7 @@ export type SectionMoveTo = "up" | "down" | { before: SectionId } | { after: Sec
  * What `settings_apply` takes for the sidebar, as a `SettingChange` does (`{ key, value }`).
  * Part of `SettingChange`; only Paramètres sends them, so `last.change` is one of these (or
  * `{ key: "reset", value: "sidebar" }`) only once it does. Ctrl Maj B is no last change, as Ctrl H is not.
- * `sidebarWidth` and a fold (`sidebarSectionFolded`, `sidebarConnectionsFolded`) are kept without a last change, and Annuler skips them.
+ * `sidebarWidth` and a fold (`sidebarSectionFolded`, `sidebarConnectionsFolded`, `sidebarFavoritesFolded`) are kept without a last change, and Annuler skips them.
  * Undone, a change says the value put back (a box: `on` as it was), and a move says the move.
  */
 export type SidebarChange =
@@ -1603,6 +1603,8 @@ export type SidebarChange =
   | { key: "sidebarSectionFolded"; value: { id: SectionId; on: boolean } }
   /** A folder of the connections folded in the bar, by its path. */
   | { key: "sidebarConnectionsFolded"; value: { path: string; on: boolean } }
+  /** A group of the favourites folded in the bar, by its address in `Snapshot.favorites`. */
+  | { key: "sidebarFavoritesFolded"; value: { at: number[]; on: boolean } }
   /** One change, which Annuler undoes at once. A move that leaves the order as it is changes nothing. */
   | { key: "sidebarMove"; value: { id: SectionId; to: SectionMoveTo } }
   | { key: "sidebarFolder"; value: { id: FolderId; on: boolean } }
@@ -2483,6 +2485,8 @@ export interface FavoriteView {
   panes: number[];
   /** Its submenu, or `null`. */
   items: FavoriteView[] | null;
+  /** A group unfolded in the sidebar; kept from one launch to the next. */
+  unfolded: boolean;
 }
 
 /** Where letters typed in a pane go (`letters` in `settings.json`). */

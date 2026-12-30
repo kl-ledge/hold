@@ -124,6 +124,7 @@ export const LABELS: Record<SettingKey, string> = {
   sidebarSectionShown: "Sections",
   sidebarSectionFolded: "Sections",
   sidebarConnectionsFolded: "Connexions",
+  sidebarFavoritesFolded: "Favoris",
   bastionsFolded: "Bastions",
   sidebarMove: "Sections",
   sidebarFolder: "Dossiers",
@@ -354,6 +355,7 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
     case "sidebarSectionShown":
     case "sidebarSectionFolded":
     case "sidebarConnectionsFolded":
+    case "sidebarFavoritesFolded":
     case "bastionsFolded":
     case "sidebarMove":
     case "sidebarFolder":

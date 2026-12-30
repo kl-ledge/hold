@@ -1232,7 +1232,8 @@
           "panes": [
             0
           ],
-          "items": null
+          "items": null,
+          "unfolded": false
         },
         {
           "name": "hold",
@@ -1241,9 +1242,11 @@
           "drive": "D:",
           "tip": "D:\\Projets\\hold",
           "panes": [],
-          "items": null
+          "items": null,
+          "unfolded": false
         }
-      ]
+      ],
+      "unfolded": false
     },
     {
       "name": "Documents",
@@ -1252,7 +1255,8 @@
       "drive": "C:",
       "tip": "C:\\Users\\moi\\Documents",
       "panes": [],
-      "items": null
+      "items": null,
+      "unfolded": false
     }
   ],
   "connections": {

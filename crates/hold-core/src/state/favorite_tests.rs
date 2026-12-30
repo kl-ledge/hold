@@ -25,6 +25,7 @@ fn tree() -> Vec<Favorite> {
             name: "Recette".into(),
             path: Some(r"\\nas\recette".into()),
             items: Some(vec![Favorite::folder("lot 2", r"X:\recette\lot-2")]),
+            unfolded: false,
         },
         Favorite::folder("Applis", r"C:\Applis"),
         Favorite::folder("Documents", r"C:\Users\moi\Documents"),

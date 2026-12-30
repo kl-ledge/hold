@@ -1,6 +1,6 @@
 //! The favourites (Ctrl D, the path line's star): a tree the settings keep as `favorites`, a
-//! list of `{ "name", "path"?, "items"? }`. A favourite has a path, a group has items, a row
-//! may have both. Lot 2 edits it only by « Ajouter le dossier courant » and « Retirer des
+//! list of `{ "name", "path"?, "items"?, "unfolded"? }`. A favourite has a path, a group has
+//! items, a row may have both; `unfolded` is a group left unfolded in the sidebar. Lot 2 edits it only by « Ajouter le dossier courant » and « Retirer des
 //! favoris »; groups are written by hand in `settings.json` (`docs/shortcuts.md`).
 //!
 //! Like `keymap`, the settings keep the list as written: [`read`] takes what it can use and
@@ -29,6 +29,10 @@ pub struct Favorite {
     /// Its submenu.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<Favorite>>,
+    /// A group unfolded in the sidebar. Written on the group itself, so that it goes where the
+    /// group goes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unfolded: bool,
 }
 
 impl Favorite {
@@ -38,6 +42,7 @@ impl Favorite {
             name: name.into(),
             path: Some(path.into()),
             items: None,
+            unfolded: false,
         }
     }
 
@@ -47,6 +52,7 @@ impl Favorite {
             name: name.into(),
             path: None,
             items: Some(items),
+            unfolded: false,
         }
     }
 }
@@ -105,6 +111,7 @@ fn read_list(list: &[Value], notes: &mut Vec<String>) -> Vec<Favorite> {
                 name: name.to_string(),
                 path,
                 items,
+                unfolded: entry.get("unfolded") == Some(&Value::Bool(true)),
             })
         })
         .collect()
@@ -251,6 +258,25 @@ pub fn rows(written: &Value) -> Vec<FavoriteRow> {
         Value::Array(list) => of(list, &[]),
         _ => Vec::new(),
     }
+}
+
+/// Folds the group at `at` in the sidebar (`on`), or unfolds it; `at` counts the rows [`read`]
+/// gives, as the bar does, not those written. Anything but a group changes nothing.
+/// # Returns
+/// Whether it was folded; `None` when there is no group there.
+pub fn fold(written: &mut Value, at: &[usize], on: bool) -> Option<bool> {
+    let tree = rows(written);
+    let (&first, inner) = at.split_first()?;
+    let row = inner.iter().try_fold(tree.get(first)?, |row, &i| {
+        row.items.as_deref().and_then(|items| items.get(i))
+    })?;
+    let group = row_at(written, &row.at).filter(|row| is_group(row))?;
+    let before = if on {
+        group.remove("unfolded")
+    } else {
+        group.insert("unfolded".into(), Value::Bool(true))
+    };
+    Some(before != Some(Value::Bool(true)))
 }
 
 /// A change made in Paramètres › Favoris; rows are named by their [`Address`].
@@ -554,6 +580,7 @@ mod tests {
                     "Recette",
                     vec![Favorite::folder("lot 2", r"X:\recette\lot-2")],
                 )]),
+                unfolded: false,
             },
             Favorite::folder("Documents", r"C:\Users\moi\Documents"),
         ]
@@ -594,7 +621,8 @@ mod tests {
                 Favorite {
                     name: "h".into(),
                     path: None,
-                    items: None
+                    items: None,
+                    unfolded: false,
                 },
             ]
         );

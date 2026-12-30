@@ -199,8 +199,6 @@ export function Sidebar({
   onNewConnection?: (() => void) | null;
 }) {
   const { settings, lit } = view;
-  // the favourites' groups unfolded, by address: for the session, folded at launch (plan, decision 5)
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   // the connections' folders folded, by path: Rust keeps them, from one launch to the next
   const closed = view.connectionsFolded;
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -248,12 +246,6 @@ export function Sidebar({
       {more}
     </button>
   );
-  /** A set with `key` in it, or without it when it was. */
-  const toggled = (now: ReadonlySet<string>, key: string): ReadonlySet<string> => {
-    const next = new Set(now);
-    if (!next.delete(key)) next.add(key);
-    return next;
-  };
   const groupRow = (key: string, name: string, tip: string, unfolded: boolean, stands: boolean, depth: number, onFold: () => void) => (
     <button
       key={key}
@@ -269,21 +261,21 @@ export function Sidebar({
       <span className="hold-side-name">{name}</span>
     </button>
   );
-  const tree = (rows: readonly FavoriteView[], depth: number, trail: string): ReactNode[] =>
+  const tree = (rows: readonly FavoriteView[], depth: number, trail: readonly number[]): ReactNode[] =>
     rows.flatMap((f, i) => {
-      const at = `${trail}${i}`;
+      const address = [...trail, i];
+      const at = address.join("/");
       if (f.items === null) return f.path === null ? [] : [row(`favorite:${at}`, f.path, f.name, <Folder />, depth)];
-      const unfolded = open.has(at);
+      // (Rust keeps it, from one launch to the next)
+      const unfolded = f.unfolded;
       // folded, the group stands for the favourite lit in it
       const stands = !unfolded && lit?.startsWith(`favorite:${at}/`) === true;
-      return [
-        groupRow(`group:${at}`, f.name, f.tip, unfolded, stands, depth, () => setOpen((now) => toggled(now, at))),
-        ...(unfolded ? tree(f.items, depth + 1, `${at}/`) : []),
-      ];
+      const fold = () => apply({ key: "sidebarFavoritesFolded", value: { at: address, on: unfolded } });
+      return [groupRow(`group:${at}`, f.name, f.tip, unfolded, stands, depth, fold), ...(unfolded ? tree(f.items, depth + 1, address) : [])];
     });
   const empty = (text: string) => <p className="hold-side-empty">{text}</p>;
   const body: Record<SectionId, () => ReactNode> = {
-    favorites: () => (favorites.length ? tree(favorites, 0, "") : empty("Aucun favori. « + » ajoute le dossier du volet actif.")),
+    favorites: () => (favorites.length ? tree(favorites, 0, []) : empty("Aucun favori. « + » ajoute le dossier du volet actif.")),
     folders: () =>
       Object.values(settings.folders).some(Boolean)
         ? view.folders.map((f) => row(`folder:${f.id}`, f.path, f.name, <Line>{PLACE_ICONS[f.id]}</Line>))

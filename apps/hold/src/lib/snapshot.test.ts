@@ -292,11 +292,13 @@ test("the favourites' tree and the folder's star are checked", () => {
     drive: null,
     tip: "a : 1 favori",
     panes: [],
-    items: [{ name: "b", accel: 0, path: "D:\\b", drive: "D:", tip: "D:\\b", panes: [1], items: null }],
+    items: [{ name: "b", accel: 0, path: "D:\\b", drive: "D:", tip: "D:\\b", panes: [1], items: null, unfolded: false }],
+    unfolded: true,
   };
   expect(isSnapshot({ ...fixture, favorites: [nested] })).toBe(true);
   expect(isSnapshot({ ...fixture, favorites: [{ ...nested, items: [{ ...nested.items[0], panes: ["0"] }] }] })).toBe(false);
   expect(isSnapshot({ ...fixture, favorites: [{ ...nested, accel: -1 }] })).toBe(false);
+  expect(isSnapshot({ ...fixture, favorites: [{ ...nested, unfolded: undefined }] })).toBe(false);
   expect(isSnapshot({ ...fixture, favorites: [{ ...nested, tip: undefined }] })).toBe(false);
 });
 
