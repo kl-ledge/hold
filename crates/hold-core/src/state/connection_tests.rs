@@ -851,3 +851,64 @@ fn a_password_is_kept_for_the_bastion_passed_through() {
     core.connection_apply_form(id, connection_draft(&gone).unwrap(), typed(), false);
     assert!(store.targets().is_empty(), "no way to keep it for");
 }
+
+/// Folds `path` in the sidebar, or unfolds it, as a click on its row does.
+fn fold(core: &mut Core, path: &str, on: bool) {
+    let path = path.into();
+    core.apply_setting(SettingChange::SidebarConnectionsFolded(ConnectionsFold {
+        path,
+        on,
+    }));
+}
+
+#[test]
+fn a_folder_folded_in_the_bar_is_still_folded_at_the_next_launch() {
+    let (mut core, _) = core_with(Settings::default());
+    core.connection_folder_create(None);
+    core.connection_folder_create(None);
+    fold(&mut core, "Nouveau dossier (2)", true);
+    fold(&mut core, "Inconnu", true);
+    let folded = |core: &Core| core.snapshot().sidebar.connections_folded.clone();
+    assert_eq!(folded(&core), ["Nouveau dossier (2)"]);
+    assert!(core.settings_view().last.is_none(), "said nowhere");
+
+    // (through the file, as a launch reads it)
+    let file = serde_json::to_value(core.settings()).unwrap();
+    let (mut next, _) = core_with(serde_json::from_value(file).unwrap());
+    assert_eq!(folded(&next), ["Nouveau dossier (2)"]);
+    fold(&mut next, "Nouveau dossier (2)", false);
+    let file = serde_json::to_value(next.settings()).unwrap();
+    assert_eq!(
+        file["connectionGroupsFolded"],
+        json!([]),
+        "written even empty: a key left out keeps its old value"
+    );
+}
+
+#[test]
+fn a_fold_follows_its_folder_renamed_moved_and_removed() {
+    let (mut core, _) = core_with(Settings::default());
+    let settings = Settings {
+        connection_groups: json!(["Travail", "Travail/Prod", "Perso"]),
+        connection_groups_folded: vec!["Travail".into(), "Travail/Prod".into(), "Parti".into()],
+        ..core.settings()
+    };
+    core.reload_settings(Some(core.settings()), settings, Vec::new());
+    let folded = |core: &Core| core.snapshot().sidebar.connections_folded.clone();
+    assert_eq!(folded(&core), ["Travail", "Travail/Prod"]);
+    core.connection_folder_rename("Travail", "Clients").unwrap();
+    assert_eq!(folded(&core), ["Clients", "Clients/Prod"]);
+    core.connection_folder_move("Clients", Some("Perso"));
+    assert_eq!(folded(&core), ["Perso/Clients", "Perso/Clients/Prod"]);
+    // its own fold goes with it, and does not pass to its parent
+    core.connection_folder_remove("Perso/Clients");
+    assert_eq!(folded(&core), ["Perso/Prod"]);
+
+    // the file changed by hand while Hold runs: the folds alone
+    let read = Settings {
+        connection_groups_folded: vec!["Perso".into()],
+        ..core.settings()
+    };
+    core.reload_settings(Some(core.settings()), read, Vec::new());
+    assert_eq!(folded(&core), ["Perso"]);
+}

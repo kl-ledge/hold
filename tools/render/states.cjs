@@ -3230,6 +3230,7 @@ function bar(s, settings = {}, more = {}) {
   ];
   s.sidebar = {
     settings: { ...structuredClone(fixture.sidebar.settings), ...settings },
+    connectionsFolded: [],
     folders: [
       { id: "desktop", name: "Bureau", path: `${CAMILLE}\\Bureau` },
       { id: "documents", name: "Documents", path: `${CAMILLE}\\Documents` },

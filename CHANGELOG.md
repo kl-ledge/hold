@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Fixes
+
+- the folders of connections folded in the sidebar are still folded at the next start, where they all unfolded
+
 ## 0.14.2 - 2026-12-30
 
 Dragging files out of Hold works even when their folder changes at that very moment.

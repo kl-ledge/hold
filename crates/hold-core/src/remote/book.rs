@@ -23,6 +23,8 @@ use crate::settings::Settings;
 pub struct Book {
     connections: Vec<Connection>,
     folders: Folders,
+    /// Those folded in the sidebar, by their paths as `folders` spells them.
+    folded: Vec<String>,
     /// The number of the next identifier: above every one ever given.
     next: u32,
     /// Entries this Hold cannot read, kept as written.
@@ -34,6 +36,7 @@ impl Default for Book {
         Self {
             connections: Vec::new(),
             folders: Folders::default(),
+            folded: Vec::new(),
             next: 1,
             unread: Vec::new(),
         }
@@ -104,12 +107,35 @@ impl Book {
             c.group = c.group.as_deref().and_then(|g| book.folders.add(g));
             book.connections.push(c);
         }
+        book.read_folded(settings);
         book
+    }
+
+    /// Takes the folders `settings` says folded in the sidebar; one that is no more is left out.
+    pub fn read_folded(&mut self, settings: &Settings) {
+        self.folded.clear();
+        for path in &settings.connection_groups_folded {
+            self.fold(path, true);
+        }
+    }
+
+    /// The folders folded in the sidebar, by their paths.
+    pub fn folded(&self) -> &[String] {
+        &self.folded
+    }
+
+    /// Folds the folder `path` in the sidebar (`on`), or unfolds it; one unknown changes nothing.
+    pub fn fold(&mut self, path: &str, on: bool) {
+        self.folded.retain(|f| f != path);
+        if on && self.groups().iter().any(|g| g == path) {
+            self.folded.push(path.to_string());
+        }
     }
 
     /// Writes it into `settings` (never a secret). An empty book that was never written
     /// leaves the three keys out.
     pub fn write(&self, settings: &mut Settings) {
+        settings.connection_groups_folded = self.folded.clone();
         let never =
             self.connections.is_empty() && self.groups().is_empty() && self.unread.is_empty();
         if never && self.next <= 1 {
@@ -301,12 +327,22 @@ impl Book {
 
     /// Removes the folder `path`; its connections and folders go up to its parent.
     pub fn folder_remove(&mut self, path: &str) {
+        // (its own fold goes with it: its parent keeps its own)
+        self.fold(path, false);
         let moved = self.folders.remove(path);
         self.follow(&moved);
     }
 
-    /// Takes each connection where its folder went.
+    /// Takes each connection, and each fold, where its folder went.
     fn follow(&mut self, moved: &Moved) {
+        let folded = std::mem::take(&mut self.folded);
+        for path in folded {
+            match moved.of(&path) {
+                Some(Some(to)) => self.fold(to, true),
+                Some(None) => {}
+                None => self.fold(&path, true),
+            }
+        }
         for c in &mut self.connections {
             if let Some(to) = c.group.as_deref().and_then(|g| moved.of(g)) {
                 c.group = to.map(String::from);

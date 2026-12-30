@@ -228,6 +228,10 @@ pub struct Settings {
     /// (decision 35).
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub connection_groups: serde_json::Value,
+    /// Those of [`connection_groups`](Self::connection_groups) folded in the sidebar, by their
+    /// paths. Always written: a key left out keeps its old value in the file.
+    #[serde(deserialize_with = "commands_or_none")]
+    pub connection_groups_folded: Vec<String>,
     /// The number of the next connection's identifier (`c<n>`), so that none is reused.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub next_connection_id: serde_json::Value,
@@ -334,6 +338,7 @@ impl Default for Settings {
             compare: CompareOptions::default(),
             connections: serde_json::Value::Null,
             connection_groups: serde_json::Value::Null,
+            connection_groups_folded: Vec::new(),
             next_connection_id: serde_json::Value::Null,
             bastions: serde_json::Value::Null,
             next_bastion_id: serde_json::Value::Null,
@@ -361,6 +366,9 @@ const LENIENT: &[(&str, Reads)] = &[
         v.as_array().is_some_and(|l| l.iter().all(Value::is_string))
     }),
     ("recentFolders", |v| {
+        v.as_array().is_some_and(|l| l.iter().all(Value::is_string))
+    }),
+    ("connectionGroupsFolded", |v| {
         v.as_array().is_some_and(|l| l.iter().all(Value::is_string))
     }),
 ];

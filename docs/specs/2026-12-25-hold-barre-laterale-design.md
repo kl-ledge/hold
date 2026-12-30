@@ -47,7 +47,7 @@ Le lot 1 avait retiré la barre latérale (45a2416), qui ne montrait que les lec
 | Dossiers | cochée | Dossiers connus de Windows, à leur vrai emplacement (OneDrive compris). Cochés : Bureau, Documents, Téléchargements ; au choix : Images, Musique, Vidéos |
 | Lecteurs | cochée | Ceux de la fenêtre des lecteurs, avec l'espace libre : jauge et chiffres, chiffres, ou masqué |
 | Récents | décochée | Les 5, 10 ou 15 derniers dossiers ouverts, sans doublon |
-| Connexions | décochée | Les connexions enregistrées des [sources distantes](2026-12-23-hold-sources-distantes-design.md) : icône du type, nom, type ; celles sans groupe d'abord, puis chaque groupe, déplié à l'affichage de la barre, qu'un clic replie. « + » ouvre Paramètres › Connexions |
+| Connexions | décochée | Les connexions enregistrées des [sources distantes](2026-12-23-hold-sources-distantes-design.md) : icône du type, nom, type ; celles sans groupe d'abord, puis chaque groupe, qu'un clic replie ; Hold s'en souvient d'un lancement à l'autre. « + » ouvre Paramètres › Connexions |
 
 **Connexions** n'est proposée (section, menu, réglage) que lorsque Hold sait enregistrer une connexion. Avant, rien ne la montre : ni ligne grisée, ni annonce. La liste des sections doit seulement accepter un nouvel identifiant, et ignorer sans perte un identifiant inconnu.
 

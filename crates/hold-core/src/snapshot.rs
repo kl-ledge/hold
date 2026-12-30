@@ -147,6 +147,8 @@ pub struct SidebarView {
     /// The recent folders, the most recent first, as many as `settings.recents`: the folders
     /// of the disk a tab arrived in, not those opened at launch.
     pub recents: Vec<SidebarRecentRow>,
+    /// The folders of the connections folded in the bar, by their paths.
+    pub connections_folded: Vec<String>,
     /// The row lit (`favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`):
     /// the first whose folder is the active pane's, in the order of the sections shown and
     /// unfolded, else its drive; `None` when no row of it is shown.
@@ -637,6 +639,7 @@ impl Core {
             },
             folders,
             recents,
+            connections_folded: self.book.folded().to_vec(),
             lit,
         }
     }
