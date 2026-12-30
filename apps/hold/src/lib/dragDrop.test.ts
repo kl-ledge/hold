@@ -216,16 +216,35 @@ test("a drag that leaves, or Échap, draws nothing again, and an answer that com
 
 test("carrying out asks Rust for the marks' paths, then starts the system's drag; no paths, no drag", async () => {
   const out = vi.fn(async () => "copy" as const);
-  await carryOut(2, 9, 4, { paths: vi.fn(async () => ["D:\\x", "D:\\y"]), out });
+  await carryOut(2, 9, 4, { paths: vi.fn(async () => ["D:\\x", "D:\\y"]), out })();
   expect(out).toHaveBeenCalledWith(["D:\\x", "D:\\y"]);
   out.mockClear();
-  await carryOut(2, 9, 4, { paths: vi.fn(async () => []), out });
+  await carryOut(2, 9, 4, { paths: vi.fn(async () => []), out })();
+  expect(out).not.toHaveBeenCalled();
+});
+
+test("a list read again between the press and the drag: what was pressed leaves all the same", async () => {
+  let generation = 9;
+  const paths = vi.fn(async (_tab: number, drawn: number) => (drawn === generation ? ["D:\\x"] : []));
+  const out = vi.fn(async () => null);
+  const start = carryOut(2, 9, 4, { paths, out });
+  generation = 10;
+  await start();
+  expect(out).toHaveBeenCalledWith(["D:\\x"]);
+  expect(paths).toHaveBeenCalledTimes(1);
+});
+
+test("a press whose paths Rust would not give says so only if it is dragged", async () => {
+  const out = vi.fn(async () => null);
+  const start = carryOut(2, 9, 4, { paths: vi.fn(async () => Promise.reject(new Error("no"))), out });
+  await Promise.resolve();
+  await expect(start()).rejects.toThrow("no");
   expect(out).not.toHaveBeenCalled();
 });
 
 test("carrying out goes through drag_paths then drag_out", async () => {
   invoke.mockImplementation(async (cmd: string) => (cmd === "drag_paths" ? ["D:\\x"] : null));
-  await carryOut(2, 9, 4);
+  await carryOut(2, 9, 4)();
   expect(invoke.mock.calls).toEqual([
     ["drag_paths", { tab: 2, generation: 9, row: 4 }],
     ["drag_out", { paths: ["D:\\x"] }],

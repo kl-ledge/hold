@@ -115,7 +115,8 @@ test("a press on a marked row, or with Shift, starts no selection", () => {
 
 test("from the list's background, the nearest row marked, the press selects: it carries nothing out", () => {
   const { view, list } = fakeList((row) => row === 2);
-  const carry = vi.fn();
+  const out = vi.fn();
+  const carry = vi.fn(() => out);
   pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, target: list }, { ...view, carry });
   move(50, 45);
   up();
@@ -125,21 +126,25 @@ test("from the list's background, the nearest row marked, the press selects: it 
 
 test("past 4 px from a marked row the marks are carried out, once, and the press hears nothing more (PR 15)", () => {
   const { view } = fakeList((row) => row === 2);
-  const carry = vi.fn();
+  const out = vi.fn();
+  const carry = vi.fn(() => out);
   pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, target: cell(2) }, { ...view, carry });
-  move(52, 27);
-  expect(carry).not.toHaveBeenCalled();
-  move(50, 30);
+  // (what leaves is asked at the press: the list may be read again before the pointer moves)
   expect(carry).toHaveBeenCalledWith(2);
+  move(52, 27);
+  expect(out).not.toHaveBeenCalled();
+  move(50, 30);
   move(50, 75);
   up();
-  expect(carry).toHaveBeenCalledTimes(1);
+  expect(out).toHaveBeenCalledTimes(1);
+  expect(out).toHaveBeenCalledTimes(1);
   expect(invoke).not.toHaveBeenCalled();
 });
 
 test("Ctrl on a marked row: let go without a drag, the row is unmarked; dragged, it stays marked and is carried", () => {
   const { view, steer } = fakeList((row) => row === 2);
-  const carry = vi.fn();
+  const out = vi.fn();
+  const carry = vi.fn(() => out);
   pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false, target: cell(2) }, { ...view, carry });
   up();
   expect(calls()).toEqual([["mark_row", 2, undefined]]);
@@ -148,20 +153,21 @@ test("Ctrl on a marked row: let go without a drag, the row is unmarked; dragged,
   pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false, target: cell(2) }, { ...view, carry });
   move(50, 35);
   up();
-  expect(carry).toHaveBeenCalledWith(2);
+  expect(out).toHaveBeenCalledTimes(1);
   expect(invoke).not.toHaveBeenCalled();
 });
 
 test("the right button carries a marked row's marks out, and selects nothing from an unmarked one (decision 23)", () => {
   const { view } = fakeList((row) => row === 2);
-  const carry = vi.fn();
+  const out = vi.fn();
+  const carry = vi.fn(() => out);
   pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, button: 2, target: cell(2) }, { ...view, carry });
   window.dispatchEvent(new MouseEvent("mousemove", { clientX: 50, clientY: 35, buttons: 2 }));
-  expect(carry).toHaveBeenCalledWith(2);
+  expect(out).toHaveBeenCalledTimes(1);
   pressToDrag({ clientX: 50, clientY: 45, ctrlKey: false, shiftKey: false, button: 2 }, { ...view, carry });
   window.dispatchEvent(new MouseEvent("mousemove", { clientX: 50, clientY: 75, buttons: 2 }));
   window.dispatchEvent(new MouseEvent("mouseup", { button: 2 }));
-  expect(carry).toHaveBeenCalledTimes(1);
+  expect(out).toHaveBeenCalledTimes(1);
   expect(invoke).not.toHaveBeenCalled();
 });
 
@@ -174,7 +180,8 @@ test("a row's own click waits for the press only with Ctrl alone on a marked row
 
 test("Échap, or a move without the button, ends a press on a marked row: nothing is carried", () => {
   const { view } = fakeList((row) => row === 2);
-  const carry = vi.fn();
+  const out = vi.fn();
+  const carry = vi.fn(() => out);
   pressToDrag({ clientX: 50, clientY: 25, ctrlKey: true, shiftKey: false, target: cell(2) }, { ...view, carry });
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   move(50, 75);
@@ -182,7 +189,7 @@ test("Échap, or a move without the button, ends a press on a marked row: nothin
   pressToDrag({ clientX: 50, clientY: 25, ctrlKey: false, shiftKey: false, target: cell(2) }, { ...view, carry });
   window.dispatchEvent(new MouseEvent("mousemove", { clientX: 50, clientY: 75, buttons: 0 }));
   move(50, 75);
-  expect(carry).not.toHaveBeenCalled();
+  expect(out).not.toHaveBeenCalled();
   expect(invoke).not.toHaveBeenCalled();
 });
 

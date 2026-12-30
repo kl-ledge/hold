@@ -241,7 +241,9 @@ impl Core {
         {
             tab.cursor.target = Target::Entry(new[j as usize].name.clone());
         }
-        tab.list = super::tab::Listing::new(applied.entries, applied.order, true);
+        let list = super::tab::Listing::new(applied.entries, applied.order, true);
+        let shown = std::mem::replace(&mut tab.list, list);
+        let order_from = tab.order_from;
         tab.find_cursor();
         self.regroup(p, t);
         for gone in &forgotten {
@@ -255,6 +257,12 @@ impl Core {
         // a pasted file came: its rename in place opens
         self.rename_made(p, t);
         self.bump(p, t);
+        // the rows did not move: a press on those drawn before is still on its entry (a drag
+        // pressed as a subfolder's date changed did nothing)
+        let tab = self.tab_mut(p, t);
+        if tab.list.same_rows(&shown) {
+            tab.order_from = order_from;
+        }
     }
 }
 

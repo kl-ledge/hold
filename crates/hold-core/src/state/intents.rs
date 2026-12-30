@@ -853,7 +853,14 @@ impl Core {
         let old = std::mem::replace(&mut tab.list, Listing::new(entries, order, done));
         tab.marks.follow(&old.entries, &tab.list.entries, done);
         tab.generation = rows_generation;
-        tab.order_from = rows_generation;
+        // (results found again are named by files of several folders: a name says too little)
+        let same = done
+            && old.state == ListState::Ready
+            && !matches!(tab.place, Place::Results(_))
+            && tab.list.same_rows(&old);
+        if !same {
+            tab.order_from = rows_generation;
+        }
         // a listing (not a sort) sorted by size as it came in, without the folder sizes
         // known meanwhile: sorted again with them (`size_sort`)
         if done

@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Fixes
+
+- dragging files out of a folder that changes at that very moment (a download, a copy) could do nothing: they leave now
+
 ## 0.14.1 - 2026-12-29
 
 The clips of « Quoi de neuf » play on more graphics cards. If you closed the page in 0.14.0, « Revoir » in Paramètres › À propos opens it again.

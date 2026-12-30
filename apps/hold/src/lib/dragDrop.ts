@@ -321,19 +321,26 @@ export function dropController(deps: DropDeps) {
 }
 
 /**
- * Takes the marks of a list out, from row `row` pressed (decision 144): Rust gives their paths,
- * then the system's drag starts, the button still held (`drag_out`). It ends when they are dropped,
+ * Takes the marks of a list out, from row `row` pressed (decision 144): Rust gives their paths
+ * at the press, then the system's drag starts, the button still held (`drag_out`). Asked only
+ * once the pointer had moved, a folder read again in between gave none (Rust answers for the
+ * list as drawn, decision 156), and the drag silently did nothing. It ends when they are dropped,
  * on Hold or elsewhere, or with Échap; what Hold does with them comes through its drop events.
  * @param tab - The tab of the list.
  * @param generation - The list's generation, as pressed.
  * @param row - The marked row pressed.
  * @param deps - Rust's commands, for the tests.
- * @returns Once the drag is over.
+ * @returns What starts the drag; it returns once the drag is over.
  */
-export async function carryOut(tab: TabId, generation: number, row: number, deps = { paths: dragPaths, out: dragOut }): Promise<void> {
-  const paths = await deps.paths(tab, generation, row);
-  if (paths.length === 0) return;
-  await deps.out(paths);
+export function carryOut(tab: TabId, generation: number, row: number, deps = { paths: dragPaths, out: dragOut }): () => Promise<void> {
+  const asked = deps.paths(tab, generation, row);
+  // (a press that never drags has nothing to say of its refusal; a drag has: it awaits `asked`)
+  asked.catch(() => {});
+  return async () => {
+    const paths = await asked;
+    if (paths.length === 0) return;
+    await deps.out(paths);
+  };
 }
 
 /**

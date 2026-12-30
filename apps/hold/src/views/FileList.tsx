@@ -115,7 +115,10 @@ export function FileList({
         return drawn === undefined ? undefined : (drawn.row[6] & ROW_MARKED) !== 0;
       },
       steer,
-      carry: (row) => send("drag_out", carryOut(tab.id, generation, row)),
+      carry: (row) => {
+        const start = carryOut(tab.id, generation, row);
+        return () => send("drag_out", start());
+      },
     });
   };
   useKeptPlace(ref, view.measured, steer, tab.id, { list: `details:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);
