@@ -131,7 +131,7 @@ fn ctrl_a_marks_all_but_parent_row() {
 }
 
 #[test]
-fn invert_leaves_folders() {
+fn invert_takes_folders_and_files() {
     let mut core = sample();
     act(&mut core, Action::Down);
     space_down(&mut core);
@@ -139,7 +139,20 @@ fn invert_leaves_folders() {
     space_down(&mut core);
     assert_eq!(marked(&core), ["docs", "a.rs"]);
     act(&mut core, Action::InvertMarks);
-    assert_eq!(marked(&core), ["docs", "b.rs", "c.toml", "README"]);
+    assert_eq!(marked(&core), ["src", "b.rs", "c.toml", "README"]);
+}
+
+#[test]
+fn invert_three_folders_of_ten_gives_the_seven_others() {
+    let names = ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9"];
+    let mut core = listed(r"D:\x", names.iter().map(|n| dir(n)).collect());
+    act(&mut core, Action::Down);
+    for _ in 0..3 {
+        space_down(&mut core);
+    }
+    assert_eq!(marked(&core), names[..3]);
+    act(&mut core, Action::InvertMarks);
+    assert_eq!(marked(&core), names[3..], "`..` is never marked");
 }
 
 #[test]
@@ -204,10 +217,7 @@ fn restore_gives_marks_before_last_collective_change() {
     act(&mut core, Action::RestoreMarks);
     assert_eq!(marked(&core), ["docs", "src"]);
     act(&mut core, Action::InvertMarks);
-    assert_eq!(
-        marked(&core),
-        ["docs", "src", "a.rs", "b.rs", "c.toml", "README"]
-    );
+    assert_eq!(marked(&core), ["a.rs", "b.rs", "c.toml", "README"]);
     act(&mut core, Action::RestoreMarks);
     assert_eq!(marked(&core), ["docs", "src"]);
     core.mark_mask(tab, "*.rs", true);

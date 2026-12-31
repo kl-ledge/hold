@@ -341,13 +341,11 @@ impl Core {
                     let Some(e) = tab.list.entries.get(i as usize) else {
                         continue;
                     };
-                    if !e.is_dir() {
-                        if tab.marks.is(i) {
-                            let name = e.name.clone();
-                            tab.marks.unmark(i, &name);
-                        } else {
-                            tab.marks.set(i, true);
-                        }
+                    if tab.marks.is(i) {
+                        let name = e.name.clone();
+                        tab.marks.unmark(i, &name);
+                    } else {
+                        tab.marks.set(i, true);
                     }
                 }
                 self.rows_changed(p, t);
