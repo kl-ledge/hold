@@ -2,7 +2,11 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.14.4 - 2026-12-31
+
+« Inverser la sélection » takes the folders too, and the sidebar remembers the groups of favourites you unfolded.
+
+Tried: the tests on Linux and on Windows. Not tried by hand in Hold's window.
 
 ### Fixes
 
