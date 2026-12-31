@@ -57,7 +57,7 @@ Le lot 2 fait de Hold un gestionnaire à la Total Commander : deux volets côte 
 | Ctrl Maj A, Ctrl Num- | Tout démarquer. |
 | Num+ | Marquer par masque (fenêtre « Marquer »). |
 | Num- | Démarquer par masque (fenêtre « Démarquer »). |
-| Num* | Inverser les marques des fichiers (les dossiers ne bougent pas, comme Total Commander). |
+| Num* | Inverser les marques des fichiers et des dossiers (décision du propriétaire, 2026-12-31 ; avant, les dossiers ne bougeaient pas). |
 | Alt Num+ | Marquer tous les fichiers de même extension que celui sous le curseur. |
 | Num/ | Rendre la sélection d'avant le dernier changement collectif (Ctrl A, masque, inversion, démarquage). |
 | Alt Maj Entrée | Calculer la taille de tous les dossiers de la liste. |

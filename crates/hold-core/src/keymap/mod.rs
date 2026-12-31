@@ -183,7 +183,7 @@ pub enum Action {
     MarkMask,
     /// Num-: the « Démarquer » mask dialog. The view opens it; the state does nothing.
     UnmarkMask,
-    /// Num*: invert the files' marks; folders stay as they are.
+    /// Num*: invert the marks of the files and the folders shown.
     InvertMarks,
     /// Alt Num+: mark every file of the extension of the one under the cursor.
     MarkSameExt,

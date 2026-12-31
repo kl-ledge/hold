@@ -7,6 +7,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 ### Fixes
 
 - the groups of favourites unfolded in the sidebar are still unfolded at the next start, where they all folded
+- « Inverser la sélection » (`*` on the numeric keypad) inverts the folders too, where they stayed as they were: with 3 folders marked out of 10, the 7 others are
 
 ## 0.14.3 - 2026-12-30
 
